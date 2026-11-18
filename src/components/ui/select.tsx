@@ -65,7 +65,7 @@ export function Select({
       <SelectContent
         sideOffset={6}
         collisionPadding={8}
-        className="ui-pop z-50 max-h-[min(380px,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto rounded-[14px] border-0 p-1"
+        className="ui-pop z-50 max-h-[min(380px,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto overscroll-contain rounded-[14px] p-1 outline-none"
       >
         {children}
       </SelectContent>
@@ -92,7 +92,7 @@ export function SelectItem({
       label={textContent(children)}
       className="relative flex cursor-pointer select-none flex-col rounded-[9px] py-2 pl-8 pr-3 text-sm outline-none data-disabled:cursor-default data-disabled:opacity-45 data-highlighted:bg-foreground/[0.06] data-selected:font-medium"
     >
-      <SelectItemIndicator className="absolute left-2.5 top-2.5 text-foreground">
+      <SelectItemIndicator className="invisible absolute left-2.5 top-2.5 text-foreground data-selected:visible">
         <Check />
       </SelectItemIndicator>
       <SelectItemText>{children}</SelectItemText>

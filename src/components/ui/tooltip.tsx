@@ -18,7 +18,7 @@ export function Tooltip({
 }) {
   return (
     <UiTooltip delay={350}>
-      <TooltipTrigger className="ui-tooltip-trigger" render={Children.only(children) as React.ReactElement<Record<string, unknown>>} />
+      <TooltipTrigger render={Children.only(children) as React.ReactElement<Record<string, unknown>>} />
       <TooltipContent
         side={side}
         sideOffset={6}

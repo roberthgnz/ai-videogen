@@ -1,42 +1,13 @@
+/*
+ * ui-sdk parts ship unstyled; this layer only orders the little behaviour CSS they inject at runtime
+ * (hidden popups, sheet backdrops) under everything else. Its optional default look
+ * (@ui-sdk/core/web.css) is deliberately NOT imported: it restyles every [data-slot], plus bare
+ * a / hr / code / kbd and any svg inside a part, and fights the look defined here and in
+ * src/components/ui.
+ */
 @layer ui-sdk;
 @import "tailwindcss";
-@import "@ui-sdk/core/web.css" layer(components);
 @import "./desktop-fluent.css";
-
-@layer components {
-  .ui-tooltip-trigger {
-    all: revert-layer;
-  }
-
-  .ui-button:is([data-slot="button"], [data-slot="toggle"], [data-slot="tabs-tab"]),
-  .ui-toggle-group [data-slot="toggle"] {
-    height: auto;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-  }
-
-  .ui-button:hover:not([data-disabled]),
-  .ui-toggle-group [data-slot="toggle"]:hover:not([data-disabled]) {
-    background: transparent;
-  }
-
-  .ui-toggle-group {
-    padding: 0;
-  }
-
-  .ui-toggle-group [data-slot="toggle"] {
-    margin-inline-start: 0;
-    border-radius: 0;
-  }
-
-  .ui-tabs-list {
-    border: 0;
-  }
-}
 
 @font-face {
   font-family: "VideoGenCanvas";
@@ -53,21 +24,6 @@
  * (The video's own theme lives in src/theme.ts.)
  */
 :root {
-  --ui-background: var(--surface-strong);
-  --ui-foreground: var(--foreground);
-  --ui-muted: var(--fill);
-  --ui-muted-foreground: var(--muted);
-  --ui-border: var(--border);
-  --ui-input: var(--border);
-  --ui-primary: var(--accent);
-  --ui-primary-foreground: var(--on-accent);
-  --ui-destructive: var(--danger);
-  --ui-ring: var(--accent);
-  --ui-ring-border: var(--accent);
-  --ui-overlay: var(--scrim);
-  --ui-shadow: var(--shadow-pop);
-  --ui-radius: var(--radius);
-  --ui-font-sans: var(--font-sans);
   /* systemBackground, and the tinted ground things are inset into (tracks, thumbnails, search fields). */
   --background: #ffffff;
   --surface: #f2f2f7;
@@ -591,11 +547,6 @@ details > summary::-webkit-details-marker {
 
 .ui-progress-indicator:not([data-indeterminate]) {
   min-width: 3%;
-}
-
-.ui-progress-indicator[data-indeterminate] {
-  inset-inline: auto;
-  background: var(--accent);
 }
 
 /* ---- Small shared motion ---------------------------------------------- */

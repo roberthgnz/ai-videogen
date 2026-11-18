@@ -54,8 +54,7 @@ export function ToggleGroup<V extends string>({
       disabled={disabled}
       aria-label={ariaLabel}
       onValueChange={([v]) => v !== undefined && onValueChange(v)}
-      className={cn("ui-toggle-group", variant === "segmented" ? "ui-segmented" : "grid gap-2", className)}
-      data-variant={variant}
+      className={cn(variant === "segmented" ? "ui-segmented" : "grid gap-2", className)}
     >
       {children}
     </UiToggleGroup>

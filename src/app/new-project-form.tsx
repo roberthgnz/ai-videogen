@@ -3,14 +3,14 @@
 import { t as translate, localizedLabels } from "@/lib/i18n";
 import { useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, IconButton } from "@/components/ui/button";
-import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/field";
 import { Select, SelectItem } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { VideoFormat } from "@/lib/domain";
 import { AUDIO_FILE, MAX_IMPORT_FILES, planImport, VISUAL_FILE } from "@/lib/editing/import-plan";
-import { DEFAULT_PRESET, PRESET_IDS, STYLE_PRESETS, type PresetId } from "@/presets";
+import { MAX_UPLOAD_BYTES } from "@/lib/editing/upload";
+import { PRESET_IDS, STYLE_PRESETS, type PresetId } from "@/presets";
 import { attachReferencesAction, createProjectAction, createVideoProjectAction, importLibraryAssetAction, startHomeAgentAction, type CreateProjectState, type LibraryItem } from "./actions";
 import { AgentModelPicker } from "./agent-model-picker";
 import { REFERENCE_ACCEPT, ReferenceChip, ReferenceLibraryDialog, ReferenceMenu, WriteReferenceDialog, attachItem, fileDraft, type DraftReference } from "./home-references";
@@ -19,8 +19,14 @@ import "./new-project-form.css";
 
 const initialState: CreateProjectState = { error: null, topic: "" };
 
-const EXAMPLES = localizedLabels((translate) => ([translate("Why the sky is blue"), translate("3 habits for better sleep"), translate("The history of coffee in 45 seconds"), translate("How a black hole works")]));
-const EDIT_EXAMPLES = localizedLabels((translate) => ([translate("Make a 30-second reel with the best moments"), translate("Put them in order and add subtitles"), translate("Cut the silences and add music"), translate("Put together a before and after")]));
+const EXAMPLES = localizedLabels((translate) => ([translate("Why the sky is blue"), translate("3 habits for better sleep"), translate("The history of coffee in 45 seconds")]));
+const EDIT_EXAMPLES = localizedLabels((translate) => ([translate("Make a 30-second reel with the best moments"), translate("Cut the silences and add music")]));
+type StartMode = "create" | "edit" | "blank";
+const START_MODES = localizedLabels((translate) => ([
+  { id: "create", label: translate("From an idea"), description: translate("Generate a video with AI"), Icon: SparklesIcon },
+  { id: "edit", label: translate("With my files"), description: translate("Import footage to edit"), Icon: UploadIcon },
+  { id: "blank", label: translate("Blank canvas"), description: translate("Build it in the editor"), Icon: CanvasIcon },
+] as const));
 
 const ACCEPT = ".mp4,.mov,.m4v,.webm,.mkv,.png,.jpg,.jpeg,.webp,.mp3,.wav,.m4a,.ogg,.flac,.aac";
 
@@ -39,47 +45,76 @@ function kindOf(name: string): Attachment["kind"] | null {
   return /\.(png|jpe?g|webp)$/i.test(name) ? "image" : "video";
 }
 
-/**
- * The home composer: one prompt bar for every way to start. Type an idea and the
- * agent makes the video. Attach your own files (the "+" menu, the upload button,
- * dropping or pasting them on the bar) and the prompt becomes what to do with
- * them: they go into a new project and the agent edits them. Or open an empty
- * canvas in the chosen format.
- */
-export function NewProjectForm() {
+async function uploadFile(url: string, file: File) {
+  if (!file.size || file.size > MAX_UPLOAD_BYTES) throw new Error(translate("The file must be between 1 byte and 256 MB."));
+  const body = new FormData();
+  body.set("file", file);
+  const response = await fetch(url, { method: "POST", body });
+  const data = await response.json().catch(() => null) as { id?: string; edit?: { assets: { id: string }[] }; error?: string } | null;
+  if (!response.ok || !data) throw new Error(data?.error || translate("You couldn't import the file."));
+  return data;
+}
+
+export function NewProjectForm({ defaultPreset, defaultFormat }: { defaultPreset: PresetId; defaultFormat: VideoFormat }) {
   const router = useRouter();
   const [state, formAction, pending] = useActionState(createProjectAction, initialState);
-  const [topic, setTopic] = useState(state.topic);
-  const [preset, setPreset] = useState<PresetId>(DEFAULT_PRESET);
-  const [format, setFormat] = useState<VideoFormat>("vertical");
+  const [mode, setMode] = useState<StartMode>("create");
+  const [topics, setTopics] = useState({ create: "", edit: "" });
+  const [chosenPreset, setPreset] = useState<PresetId | null>(null);
+  const [createFormat, setCreateFormat] = useState<VideoFormat | null>(null);
+  const [blankFormat, setBlankFormat] = useState<VideoFormat | null>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState<{ label: string; done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Some files made it in and some did not: the project exists, so the user decides whether to open it. */
-  const [partial, setPartial] = useState<{ id: string; notes: string[]; mode: "create" | "edit" } | null>(null);
+  const [partial, setPartial] = useState<{ id: string; notes: string[]; mode: "create" | "edit"; skipAssistant?: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [references, setReferences] = useState<DraftReference[]>([]);
+  const [referencesByMode, setReferencesByMode] = useState<{ create: DraftReference[]; edit: DraftReference[] }>({ create: [], edit: [] });
   const [writingReference, setWritingReference] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [mediaLibraryOpen, setMediaLibraryOpen] = useState(false);
   const referenceFileRef = useRef<HTMLInputElement>(null);
   const dragDepth = useRef(0);
   const formRef = useRef<HTMLFormElement>(null);
-  const blankRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const urlsRef = useRef(new Set<string>());
   const [creating, setCreating] = useState(false);
   const busy = pending || uploading || creating;
-  const editing = attachments.length > 0;
+  const editing = mode === "edit";
+  const blank = mode === "blank";
+  const preset = chosenPreset ?? defaultPreset;
+  const format = (blank ? blankFormat : createFormat) ?? defaultFormat;
+  const draftMode = editing ? "edit" : "create";
+  const topic = topics[draftMode];
+  const references = referencesByMode[draftMode];
+  const hasVisual = attachments.some((a) => a.kind !== "audio");
+  const partialRef = useRef<HTMLDivElement>(null);
+
+  function setTopic(value: string) {
+    setTopics((drafts) => ({ ...drafts, [draftMode]: value }));
+  }
+
+  function setReferences(value: DraftReference[]) {
+    setReferencesByMode((drafts) => ({ ...drafts, [draftMode]: value }));
+  }
+
+  function switchMode(next: StartMode) {
+    setMode(next);
+    setError(null);
+  }
 
   useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [topic]);
+  }, [topic, blank]);
+
+  useEffect(() => {
+    if (partial) partialRef.current?.focus();
+  }, [partial]);
 
   /** Set once a launch hands off to the editor: the next time the page hides, the composer starts over. */
   const launched = useRef(false);
@@ -93,7 +128,7 @@ export function NewProjectForm() {
     launched.current = false;
     urlsRef.current.forEach((u) => URL.revokeObjectURL(u));
     urlsRef.current.clear();
-    setAttachments([]); setReferences([]); setTopic("");
+    setAttachments([]); setReferencesByMode({ create: [], edit: [] }); setTopics({ create: "", edit: "" }); setMode("create");
     setProgress(null); setError(null); setPartial(null);
     setUploading(false); setCreating(false);
   }, []);
@@ -103,8 +138,8 @@ export function NewProjectForm() {
   useEffect(() => { if (state.error) launched.current = false; }, [state]);
 
   function attach(picked: File[]) {
-    if (busy) return;
-    setError(null); setPartial(null);
+    if (busy || partial) return;
+    switchMode("edit");
     const supported = picked.filter((f) => kindOf(f.name));
     if (supported.length === 0) { setError(translate("Admitted formats: video (MP4, MOV, M4V, WebM, MKV), image (PNG, JPG, WebP) and audio (MP3, WAV, M4 A, OGG, FLAC, AAC).")); return; }
     const skipped = picked.length - supported.length;
@@ -125,20 +160,18 @@ export function NewProjectForm() {
       return { key: `${file.name}:${file.size}:${file.lastModified}`, source: "file", file, name: file.name, kind, url };
     });
     if (added.length) setAttachments([...attachments, ...added]);
-    inputRef.current?.focus();
   }
 
   /** Files picked from the library join the attachments as they are: nothing to upload, just their place in the order. */
   function attachFromLibrary(picked: LibraryItem[]) {
-    if (busy) return;
-    setError(null); setPartial(null);
+    if (busy || partial) return;
+    switchMode("edit");
     const known = new Set(attachments.map((a) => a.key));
     const fresh = picked.filter((item) => !known.has(libraryKey(item.id)));
     const room = MAX_IMPORT_FILES - attachments.length;
     if (fresh.length > room) setError(translate("You can import up to {0} files at once.", MAX_IMPORT_FILES));
     const added: Attachment[] = fresh.slice(0, Math.max(0, room)).map((item) => ({ key: libraryKey(item.id), source: "library", assetId: item.id, name: item.name, kind: item.kind, url: item.thumbnail }));
     if (added.length) setAttachments([...attachments, ...added]);
-    inputRef.current?.focus();
   }
 
   function detach(key: string) {
@@ -151,7 +184,14 @@ export function NewProjectForm() {
   function addReferences(drafts: DraftReference[]) {
     setError(null);
     const known = new Set(references.map((r) => r.key));
-    const fresh = drafts.filter((d) => !known.has(d.key));
+    const fresh = drafts.filter((draft) => {
+      if (known.has(draft.key)) {
+        if (draft.source === "file" && draft.preview) URL.revokeObjectURL(draft.preview);
+        return false;
+      }
+      known.add(draft.key);
+      return true;
+    });
     const room = Math.max(0, 40 - references.length);
     if (fresh.length > room) setError(translate("You can add up to 40 references."));
     for (const d of fresh.slice(room)) if (d.source === "file" && d.preview) URL.revokeObjectURL(d.preview);
@@ -179,11 +219,9 @@ export function NewProjectForm() {
       if (draft.source === "file") {
         setProgress({ label: translate("By raising {0} reference to {1} · {2}", i + 1, references.length, draft.file.name), done: i, total: references.length });
         try {
-          const body = new FormData(); body.set("file", draft.file);
-          const response = await fetch(`/api/projects/${id}/media`, { method: "POST", body });
-          const data = await response.json();
-          if (!response.ok) throw new Error(data.error);
-          assetId = data.edit.assets.at(-1)?.id;
+          const data = await uploadFile(`/api/projects/${id}/media`, draft.file);
+          assetId = data.edit?.assets.at(-1)?.id;
+          if (!assetId) throw new Error(translate("You couldn't import the file."));
         } catch (e) {
           notes.push(`${draft.file.name}: ${e instanceof Error ? e.message : translate("He couldn't get on.")}`);
           continue;
@@ -200,12 +238,17 @@ export function NewProjectForm() {
   }
 
   /** Opens the new project, handing the typed instruction (if any) to the agent first. */
-  async function openProject(id: string, mode: "create" | "edit" = "edit") {
+  async function openProject(id: string, mode: "create" | "edit" = "edit", sendInstruction = true) {
     const instruction = topic.trim();
-    if (instruction) {
-      setProgress({ label: "Preparando al asistente…", done: 1, total: 1 });
-      // A failure here is not fatal: the editor opens and shows it in its conversation.
-      await startHomeAgentAction(id, instruction, mode).catch(() => null);
+    if (sendInstruction && instruction) {
+      setProgress({ label: translate("Starting the assistant…"), done: 1, total: 1 });
+      const result = await startHomeAgentAction(id, instruction, mode).catch(() => ({ error: translate("The connection to the editor was lost.") }));
+      if (result.error) {
+        const detail = translate("The assistant could not start. {0}", result.error);
+        setPartial((previous) => ({ id, mode, notes: [...(previous?.notes ?? []), detail], skipAssistant: true }));
+        setProgress(null); setCreating(false); setUploading(false);
+        return;
+      }
     }
     launched.current = true;
     router.push(`/projects/${id}`);
@@ -238,8 +281,7 @@ export function NewProjectForm() {
     let id: string | null = null;
     const notes: string[] = [];
     for (const [i, item] of ordered.entries()) {
-      const verb = item.source === "library" ? translate("Adding") : "Subiendo";
-      setProgress({ label: ordered.length > 1 ? `${verb} ${i + 1} de ${ordered.length} · ${item.name}` : `${verb} ${item.name}`, done: i, total: ordered.length });
+      setProgress({ label: translate("Importing {0} of {1} · {2}", i + 1, ordered.length, item.name), done: i, total: ordered.length });
       try {
         if (item.source === "library") {
           const result = await importLibraryAssetAction(id, item.assetId);
@@ -247,134 +289,200 @@ export function NewProjectForm() {
           id ??= result.id;
           continue;
         }
-        const body = new FormData(); body.set("file", item.file);
-        const response = await fetch(id ? `/api/projects/${id}/media?place=1` : "/api/projects/import", { method: "POST", body });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error);
-        id ??= data.id as string;
+        const data = await uploadFile(id ? `/api/projects/${id}/media?place=1` : "/api/projects/import", item.file);
+        if (!id && !data.id) throw new Error(translate("The project could not be created."));
+        id ??= data.id ?? null;
       } catch (e) {
         notes.push(`${item.name}: ${e instanceof Error ? e.message : translate("It couldn't be imported.")}`);
       }
     }
-    if (!id) { setProgress(null); setError(notes.join(" · ")); setUploading(false); return; }
+    if (!id) {
+      setProgress(null);
+      setError([translate("No files were imported."), ...notes].join("\n"));
+      setUploading(false);
+      return;
+    }
     notes.push(...(await attachDraftReferences(id, "edit")));
     if (notes.length) { setProgress(null); setPartial({ id, notes, mode: "edit" }); setUploading(false); return; }
-    setProgress({ label: "Abriendo el editor…", done: ordered.length, total: ordered.length });
+    setProgress({ label: translate("Opening the editor…"), done: ordered.length, total: ordered.length });
     await openProject(id);
   }
 
-  function submit() {
-    if (busy) return;
-    if (editing) void submitImport();
-    else if (!topic.trim()) inputRef.current?.focus();
-    else if (references.length) void submitCreateWithReferences();
-    else formRef.current?.requestSubmit();
-  }
-
-  const shownError = error || state.error;
-  const canSend = !busy && (editing || topic.trim().length > 0);
+  const shownError = error || (!editing && !blank && state.topic === topic.trim() ? state.error : null);
+  const canSend = !busy && !partial && (blank || (editing ? hasVisual : topic.trim().length > 0));
 
   return (
-    <div className="flex w-full max-w-[760px] flex-col gap-3">
+    <div className="home-create">
+      <ToggleGroup<StartMode>
+        variant="cards"
+        aria-label={translate("How to start")}
+        value={mode}
+        onValueChange={switchMode}
+        disabled={busy || !!partial}
+        className="composer-modes"
+      >
+        {START_MODES.map(({ id, label, description, Icon }) => (
+          <ToggleGroupItem key={id} value={id} variant="cards" aria-label={label} className="composer-mode-option">
+            <span className="composer-mode-icon"><Icon /></span>
+            <span><strong>{label}</strong><small>{description}</small></span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
       <form
         ref={formRef}
         action={formAction}
         onSubmit={(e) => {
-          // Only a plain topic goes to the form action; files, references or an empty prompt take the
-          // client paths (and never the browser's own "fill out this field" bubble).
-          if (editing || references.length || !topic.trim()) { e.preventDefault(); submit(); }
-          else launched.current = true;
+          if (!canSend) { e.preventDefault(); return; }
+          if (!blank && (editing || references.length)) {
+            e.preventDefault();
+            if (editing) void submitImport();
+            else void submitCreateWithReferences();
+            return;
+          }
+          launched.current = true;
         }}
-        noValidate
-        className="prompt-bar composer relative flex flex-col gap-2 rounded-[22px] p-2.5 text-left"
+        className="composer"
         data-dragging={dragging || undefined}
+        data-mode={mode}
         onDragEnter={(e) => {
           if (!e.dataTransfer.types.includes("Files")) return;
-          e.preventDefault(); dragDepth.current++; setDragging(true);
+          e.preventDefault();
+          if (!busy && !partial) { dragDepth.current++; setDragging(true); }
         }}
         onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
-        onDragLeave={() => { if (--dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false); } }}
+        onDragLeave={(e) => {
+          if (e.dataTransfer.types.includes("Files") && --dragDepth.current <= 0) {
+            dragDepth.current = 0;
+            setDragging(false);
+          }
+        }}
         onDrop={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
           e.preventDefault(); dragDepth.current = 0; setDragging(false);
           const files = Array.from(e.dataTransfer.files);
           if (files.length) attach(files);
         }}
       >
-        {editing && (
-          <ul className="composer-files" aria-label={translate("Attachments")}>
-            {attachments.map((a) => (
-              <li key={a.key} className="composer-file" title={a.source === "library" ? translate("{0} · from your library", a.name) : a.name}>
-                <span className="composer-thumb" aria-hidden>
-                  {a.url && (a.kind === "image" || a.source === "library") ? (
-                    // eslint-disable-next-line @next/next/no-img-element -- local blob preview or library cover
-                    <img src={a.url} alt="" />
-                  ) : a.kind === "video" && a.url ? (
-                    <video src={`${a.url}#t=0.1`} muted playsInline preload="metadata" />
-                  ) : (
-                    <AudioIcon />
-                  )}
-                  {a.kind === "video" && <span className="composer-thumb-badge"><PlayIcon /></span>}
-                </span>
-                <span className="composer-file-name">{a.name}</span>
-                {!uploading && (
-                  <button type="button" className="composer-file-remove" aria-label={`Quitar ${a.name}`} onClick={() => detach(a.key)}>
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
-                  </button>
-                )}
-              </li>
-            ))}
-            {!uploading && attachments.length < MAX_IMPORT_FILES && (
-              <li>
-                <button type="button" className="composer-file-add" aria-label={translate("Add more files")} onClick={() => fileRef.current?.click()}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
-                </button>
-              </li>
-            )}
-          </ul>
-        )}
-        {references.length > 0 && (
-          <div className="home-ref-tray" role="list" aria-label={translate("References")}>
-            {references.map((r) => (
-              <div role="listitem" key={r.key}>
-                <ReferenceChip draft={r} disabled={busy} onRoles={(roles) => setReferences(references.map((x) => x.key === r.key ? { ...x, roles } : x))} onRemove={() => removeReference(r.key)} />
-              </div>
-            ))}
+        {blank ? (
+          <div className="composer-field">
+            <p className="composer-field-label">{translate("Choose a canvas format")}</p>
+            <ToggleGroup<VideoFormat> variant="cards" aria-label={translate("Format")} value={format} onValueChange={setBlankFormat} disabled={busy} className="composer-formats">
+              <ToggleGroupItem value="vertical" variant="cards" className="composer-format-option">
+                <span className="composer-format-icon is-vertical" aria-hidden />
+                <span><strong>{translate("Vertical")} · 9:16</strong><small>1080 × 1920</small></span>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="horizontal" variant="cards" className="composer-format-option">
+                <span className="composer-format-icon" aria-hidden />
+                <span><strong>{translate("Horizontal")} · 16:9</strong><small>1920 × 1080</small></span>
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
+        ) : (
+          <>
+            {editing && (
+              <div className="composer-import">
+                <div className="composer-import-head">
+                  <div>
+                    <p className="composer-field-label">{translate("Files for this video")}</p>
+                    <p>{attachments.length > 0 && !hasVisual
+                      ? translate("Add at least one video or image: audio is only used as music.")
+                      : translate("Drop videos or images here. Add audio for the soundtrack.")}</p>
+                  </div>
+                  <div className="composer-import-actions">
+                    <Button variant="outline" size="sm" disabled={busy || !!partial || attachments.length >= MAX_IMPORT_FILES} onClick={() => fileRef.current?.click()}>
+                      <UploadIcon />{translate("Add files")}
+                    </Button>
+                    <Button variant="glass" size="sm" disabled={busy || !!partial || attachments.length >= MAX_IMPORT_FILES} onClick={() => setMediaLibraryOpen(true)}>
+                      <LibraryIcon />{translate("From library")}
+                    </Button>
+                  </div>
+                </div>
+                {attachments.length > 0 && (
+                  <ul className="composer-files" aria-label={translate("Attachments")}>
+                    {attachments.map((a) => (
+                      <li key={a.key} className="composer-file" title={a.source === "library" ? translate("{0} · from your library", a.name) : a.name}>
+                        <span className="composer-thumb" aria-hidden>
+                          {a.url && (a.kind === "image" || a.source === "library") ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- local blob preview or library cover
+                            <img src={a.url} alt="" />
+                          ) : a.kind === "video" && a.url ? (
+                            <video src={`${a.url}#t=0.1`} muted playsInline preload="metadata" />
+                          ) : (
+                            <AudioIcon />
+                          )}
+                          {a.kind === "video" && <span className="composer-thumb-badge"><PlayIcon /></span>}
+                        </span>
+                        <span className="composer-file-name">{a.name}</span>
+                        {!busy && !partial && (
+                          <button type="button" className="composer-file-remove" aria-label={translate("Remove {0}", a.name)} onClick={() => detach(a.key)}>
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {references.length > 0 && (
+              <div className="home-ref-tray" role="list" aria-label={translate("References")}>
+                {references.map((r) => (
+                  <div role="listitem" key={r.key}>
+                    <ReferenceChip draft={r} disabled={busy || !!partial} onRoles={(roles) => setReferences(references.map((x) => x.key === r.key ? { ...x, roles } : x))} onRemove={() => removeReference(r.key)} />
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="composer-field">
+              <Label htmlFor="new-topic" className="composer-field-label">
+                {editing ? translate("Editing instructions (optional)") : translate("Video idea")}
+              </Label>
+              <textarea
+                id="new-topic"
+                ref={inputRef}
+                name="topic"
+                rows={2}
+                maxLength={2000}
+                value={topic}
+                readOnly={busy || !!partial}
+                onChange={(e) => { setTopic(e.target.value); setError(null); }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && canSend) {
+                    e.preventDefault();
+                    formRef.current?.requestSubmit();
+                  }
+                }}
+                onPaste={(e) => {
+                  const files = Array.from(e.clipboardData.files);
+                  if (files.length) { e.preventDefault(); attach(files); }
+                }}
+                placeholder={editing ? translate("Tell the assistant what to change, or open the editor to work manually.") : translate("Describe the topic, audience, and style you have in mind…")}
+                aria-describedby={shownError ? "new-topic-error" : undefined}
+                aria-keyshortcuts="Control+Enter Meta+Enter"
+              />
+              {!topic && (!editing || hasVisual) && (
+                <ul className="composer-examples" aria-label={translate("Examples")}>
+                  {(editing ? EDIT_EXAMPLES : EXAMPLES).map((example) => (
+                    <li key={example}>
+                      <Button variant="chip" size="none" disabled={busy || !!partial} onClick={() => {
+                        setTopic(example);
+                        inputRef.current?.focus();
+                      }}>{example}</Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
         )}
-        <Label htmlFor="new-topic" className="sr-only">
-          {editing ? translate("What to do with your files") : translate("Describe the video")}
-        </Label>
-        <textarea
-          id="new-topic"
-          ref={inputRef}
-          name="topic"
-          rows={2}
-          maxLength={2000}
-          value={topic}
-          autoFocus
-          readOnly={uploading}
-          onChange={(e) => setTopic(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          onPaste={(e) => {
-            const files = Array.from(e.clipboardData.files);
-            if (files.length) { e.preventDefault(); attach(files); }
-          }}
-          placeholder={editing ? translate("What do we do with your files? Ej.: a 30 s reel with the best and subtitles") : translate("Describe the video you want to create…")}
-          aria-describedby={shownError ? "new-topic-error" : "new-topic-hint"}
-          className="max-h-[180px] min-h-[56px] w-full resize-none bg-transparent px-3 pt-2 text-base leading-6 outline-none placeholder:text-muted/80 focus-visible:shadow-none read-only:opacity-60"
-        />
+        {blank && <input type="hidden" name="workspace" value="blank" />}
         <input type="hidden" name="preset" value={preset} />
         <input type="hidden" name="format" value={format} />
         <input hidden multiple type="file" ref={referenceFileRef} accept={REFERENCE_ACCEPT} onChange={(e) => {
           const files = Array.from(e.target.files ?? []); e.target.value = "";
           const drafts = files.map(fileDraft).filter((d): d is DraftReference => d !== null);
-          if (drafts.length < files.length) setError(translate("Some files do not have an admitted format and have been omitted."));
           addReferences(drafts);
+          if (drafts.length < files.length) setError(translate("Some files do not have an admitted format and have been omitted."));
         }} />
         <input hidden multiple type="file" ref={fileRef} accept={ACCEPT} onChange={(e) => { const files = Array.from(e.target.files ?? []); e.target.value = ""; if (files.length) attach(files); }} />
 
@@ -382,53 +490,20 @@ export function NewProjectForm() {
           <div className="composer-progress" role="status" aria-live="polite">
             <span className="truncate">{progress.label}</span>
             <span className="composer-progress-track" aria-hidden>
-              <span style={{ width: `${Math.max(6, (progress.done / progress.total) * 100)}%` }} />
+              <span style={{ transform: `scaleX(${Math.max(0.06, progress.done / progress.total)})` }} />
             </span>
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Menu>
-            <MenuTrigger asChild disabled={busy}>
-              <Button variant="glass" size="icon" aria-label={translate("More ways to start")} className="composer-plus">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden>
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              </Button>
-            </MenuTrigger>
-            <MenuContent align="start" side="bottom" className="min-w-[260px]">
-              <MenuItem icon={<UploadIcon />} onSelect={() => fileRef.current?.click()}>
-                <span className="flex flex-col">
-                  <span>{translate("Edit my videos")}</span>
-                  <span className="text-xs text-muted">{translate("Attached video, image or music and tell me what to do")}</span>
-                </span>
-              </MenuItem>
-              <MenuItem icon={<LibraryIcon />} onSelect={() => setMediaLibraryOpen(true)}>
-                <span className="flex flex-col">
-                  <span>{translate("Using my library")}</span>
-                  <span className="text-xs text-muted">{translate("What you already went up or generated, without going back up")}</span>
-                </span>
-              </MenuItem>
-              <MenuSeparator />
-              <MenuItem icon={<CanvasIcon />} onSelect={() => { launched.current = true; blankRef.current?.requestSubmit(); }}>
-                <span className="flex flex-col">
-                  <span>{translate("Blank canvas")}</span>
-                  <span className="text-xs text-muted">{translate("Open the empty editor in")} {format === "vertical" ? "9:16" : "16:9"}</span>
-                </span>
-              </MenuItem>
-            </MenuContent>
-          </Menu>
-          <span className="composer-divider" aria-hidden />
-          {editing ? (
-            <span className="composer-mode">
-              <UploadIcon />{translate("Edit")} {attachments.length}{translate("file")}{attachments.length === 1 ? "" : "s"}
-            </span>
-          ) : (
-            <>
+        {shownError && <p id="new-topic-error" role="alert" className="composer-error">{shownError}</p>}
+        <div className="composer-toolbar">
+          {!blank && <div className="composer-options">
+            {!editing && <>
               <Select
                 size="sm"
                 aria-label={translate("Style")}
                 value={preset}
+                disabled={busy || !!partial}
                 onValueChange={(v) => setPreset(v as PresetId)}
                 className="!w-auto !border-transparent !bg-foreground/[0.05] !shadow-none hover:!bg-foreground/[0.09]"
                 leading={<span aria-hidden className="h-2.5 w-2.5 flex-none rounded-full" style={{ background: STYLE_PRESETS[preset].accent }} />}
@@ -439,52 +514,17 @@ export function NewProjectForm() {
                   </SelectItem>
                 ))}
               </Select>
-              <ToggleGroup<VideoFormat> aria-label={translate("Format")} value={format} onValueChange={setFormat}>
-                <ToggleGroupItem value="vertical">9:16</ToggleGroupItem>
-                <ToggleGroupItem value="horizontal">16:9</ToggleGroupItem>
+              <ToggleGroup<VideoFormat> aria-label={translate("Format")} value={format} onValueChange={setCreateFormat} disabled={busy || !!partial}>
+                <ToggleGroupItem value="vertical" aria-label={translate("Vertical 9:16")}>9:16</ToggleGroupItem>
+                <ToggleGroupItem value="horizontal" aria-label={translate("Horizontal 16:9")}>16:9</ToggleGroupItem>
               </ToggleGroup>
-            </>
-          )}
-          <ReferenceMenu count={references.length} disabled={busy} onUpload={() => referenceFileRef.current?.click()} onWrite={() => setWritingReference(true)} onLibrary={() => setLibraryOpen(true)} />
-          <span className="flex-1" />
-          <IconButton
-            variant="ghost"
-            label={translate("Use files from my library")}
-            tooltipSide="top"
-            disabled={busy || attachments.length >= MAX_IMPORT_FILES}
-            onClick={() => setMediaLibraryOpen(true)}
-            className="text-muted hover:text-foreground"
-          >
-            <LibraryIcon />
-          </IconButton>
-          {!editing && (
-            <IconButton
-              variant="ghost"
-              label={translate("Attach files to edit")}
-              tooltipSide="top"
-              disabled={busy}
-              onClick={() => fileRef.current?.click()}
-              className="text-muted hover:text-foreground"
-            >
-              <UploadIcon />
-            </IconButton>
-          )}
-          <AgentModelPicker side="bottom" />
-          <Button
-            type="submit"
-            variant="primary"
-            size="icon-lg"
-            aria-label={editing ? translate("Upload and edit") : translate("Create with AI")}
-            disabled={!canSend}
-            className="!rounded-full"
-          >
-            {busy ? (
-              <span className="typing-dot" />
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M5 12h14M13 6l6 6-6 6" />
-              </svg>
-            )}
+            </>}
+            <ReferenceMenu count={references.length} disabled={busy || !!partial} onUpload={() => referenceFileRef.current?.click()} onWrite={() => setWritingReference(true)} onLibrary={() => setLibraryOpen(true)} />
+            {(!editing || topic.trim()) && <AgentModelPicker side="bottom" disabled={busy || !!partial} />}
+          </div>}
+          <Button type="submit" variant="primary" disabled={!canSend} className="composer-submit">
+            {busy ? translate("Opening project…") : editing ? translate("Import and open editor") : blank ? translate("Open editor") : translate("Create with AI")}
+            {busy ? <span className="typing-dot" aria-hidden /> : <ArrowIcon />}
           </Button>
         </div>
 
@@ -492,7 +532,7 @@ export function NewProjectForm() {
           <div className="composer-drop" aria-hidden>
             <UploadIcon />
             <strong>{translate("Release to attach your files")}</strong>
-            <small>{translate("Video, image and music · up")} {MAX_IMPORT_FILES}{translate("files")}</small>
+            <small>{translate("Video, image and audio · up to {0} files", MAX_IMPORT_FILES)}</small>
           </div>
         )}
       </form>
@@ -501,46 +541,26 @@ export function NewProjectForm() {
       <ReferenceLibraryDialog open={libraryOpen} onOpenChange={setLibraryOpen} taken={new Set(references.map((r) => r.key))} onAdd={addReferences} />
       <LibraryPickerDialog open={mediaLibraryOpen} onOpenChange={setMediaLibraryOpen} taken={new Set(attachments.map((a) => a.key))} room={MAX_IMPORT_FILES - attachments.length} onAdd={attachFromLibrary} />
 
-      {/* The empty canvas skips the prompt: its own form. */}
-      <form ref={blankRef} action={formAction} hidden>
-        <input name="workspace" value="blank" readOnly />
-        <input name="format" value={format} readOnly />
-      </form>
-
-      {shownError ? (
-        <p id="new-topic-error" role="alert" className="text-sm text-danger">
-          {shownError}
-        </p>
-      ) : (
-        <p id="new-topic-hint" className="sr-only">{translate("Drop or paste videos into the box to edit them.")}</p>
-      )}
       {partial && (
-        <div role="alert" className="space-y-2 text-left text-sm">
-          <p className="text-danger">{translate("Some files were not imported:")}</p>
-          <ul className="list-disc pl-5 text-danger">{partial.notes.map((n) => <li key={n}>{n}</li>)}</ul>
-          <Button variant="primary" onClick={() => void openProject(partial.id, partial.mode)}>{translate("Open editor anyway")}</Button>
+        <div ref={partialRef} tabIndex={-1} role="group" aria-labelledby="partial-title" className="composer-partial">
+          <p id="partial-title">{partial.skipAssistant ? translate("Project created. You can open the editor now.") : translate("Project created with some missing files or references.")}</p>
+          <ul className="list-disc pl-5 text-danger">{Array.from(new Set(partial.notes)).map((note) => <li key={note}>{note}</li>)}</ul>
+          <Button variant="primary" disabled={busy} onClick={() => {
+            setCreating(true);
+            void openProject(partial.id, partial.mode, !partial.skipAssistant);
+          }}>{busy ? translate("Opening project…") : translate("Open editor anyway")}</Button>
         </div>
       )}
-
-      <ul className="flex flex-wrap justify-center gap-2" aria-label={translate("Examples")}>
-        {(editing ? EDIT_EXAMPLES : EXAMPLES).map((example) => (
-          <li key={example}>
-            <Button
-              variant="chip"
-              size="none"
-              disabled={busy}
-              onClick={() => {
-                setTopic(example);
-                inputRef.current?.focus();
-              }}
-            >
-              {example}
-            </Button>
-          </li>
-        ))}
-      </ul>
     </div>
   );
+}
+
+function SparklesIcon() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M11 3l2.4 6.6L20 12l-6.6 2.4L11 21l-2.4-6.6L2 12l6.6-2.4L11 3ZM20 3v6m-3-3h6" /></svg>;
+}
+
+function ArrowIcon() {
+  return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 12h15m-6-6 6 6-6 6" /></svg>;
 }
 
 function UploadIcon() {

@@ -98,13 +98,15 @@ export const referenceSchema = z.preprocess(
   }),
 );
 export type EditReference = z.infer<typeof referenceSchema>;
+export const MAX_EDIT_CLIPS = 500;
+export const MAX_EDIT_OVERLAYS = 3000;
 export const editDocumentSchema = z.object({
   enabled: z.boolean().default(false), revision: z.number().int().nonnegative().default(0),
   duration: z.number().finite().min(0.1).max(7200).default(15),
   background: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#101018"),
   direction: videoDirectionSchema.optional(),
-  assets: z.array(assetSchema).max(100).default([]), clips: z.array(editClipSchema).max(500).default([]),
-  overlays: z.array(overlaySchema).max(3000).default([]), references: z.array(referenceSchema).max(40).default([]),
+  assets: z.array(assetSchema).max(100).default([]), clips: z.array(editClipSchema).max(MAX_EDIT_CLIPS).default([]),
+  overlays: z.array(overlaySchema).max(MAX_EDIT_OVERLAYS).default([]), references: z.array(referenceSchema).max(40).default([]),
   /** Names and terms to correct in subtitles, and cuts proposed from the transcript (see transcript-schema.ts). */
   transcript: transcriptStateSchema.optional(),
 }).superRefine((doc, ctx) => {
@@ -168,7 +170,11 @@ export function parseSubtitles(input: string): EditOverlay[] {
     if (!match) continue;
     const start = time(match[1]), end = time(match[2]);
     const text = lines.slice(index + 1).join("\n").replace(/<[^>]*>/g, "").trim();
-    if (text && end > start) cues.push(newOverlay(text, start, end - start, "caption"));
+    if (!text || end <= start) continue;
+    if (end > 7200) throw new Error(translate("The edit exceeds two hours."));
+    const duration = Math.round((end - start) * 1000) / 1000;
+    if (duration < 0.04 || text.length > 1000) throw new Error(translate("Subtitle {0} must last at least 0.04 seconds and contain at most 1,000 characters.", cues.length + 1));
+    cues.push(newOverlay(text, start, duration, "caption"));
   }
   if (!cues.length) throw new Error(translate("There are no valid subtitles. Use a SRT or VTT file with time."));
   return cues;
@@ -198,7 +204,7 @@ export function captionsForClips(cues: EditOverlay[], clips: EditClip[]): EditOv
       if (last && Math.abs(start - (last.overlay.start + last.overlay.duration)) <= 0.05 && sourceFrom >= last.sourceEnd - 0.001) {
         last.overlay = { ...last.overlay, duration: start + (to - from) / speed - last.overlay.start };
         last.sourceEnd = to;
-      } else pieces.push({ overlay: { ...cue, id: crypto.randomUUID(), start, duration: (to - from) / speed }, sourceEnd: to });
+      } else pieces.push({ overlay: { ...cue, id: crypto.randomUUID(), start, duration: (to - from) / speed, transcriptSource: cue.transcriptSource ?? { assetId: clip.assetId, words: [] } }, sourceEnd: to });
     }
     return pieces.map((p) => p.overlay);
   }).sort((a, b) => a.start - b.start);
@@ -238,30 +244,61 @@ export function keptRanges(log: string, from: number, duration: number, pad = SI
 
 /** Ripple deletion applies to every track so replacement audio and captions stay in sync. */
 export function rippleSilences(doc: EditDocument, selected: EditClip, sourceRanges: { in: number; duration: number }[]): EditDocument {
-  if (clipSpeed(selected) !== 1) throw new Error("Pon el clip a velocidad 1× antes de cortar sus silencios.");
+  const speed = clipSpeed(selected);
   const end = selected.start + selected.duration;
-  const intervals = [{ start: 0, end: selected.start }, ...sourceRanges.map((r) => ({ start: selected.start + r.in - selected.in, end: selected.start + r.in - selected.in + r.duration })), { start: end, end: 7200 }].filter((r) => r.end - r.start >= 0.001);
-  const removed = selected.duration - sourceRanges.reduce((sum, r) => sum + r.duration, 0);
-  if (removed < 0.001) return { ...doc, enabled: true };
-  // Both edges of every piece come from the same function of the same instant, on the 30 fps frame grid
-  // of the export: neighbours share an edge exactly, so nothing overlaps (a stray second lane) or leaves a gap (a flicker).
-  const frame = (t: number) => Math.round(t * 30) / 30;
-  const mapTime = (t: number) => {
-    let result = 0;
-    for (const r of intervals) result += Math.max(0, Math.min(t, r.end) - r.start);
-    return frame(result);
+  const at = (source: number) => {
+    const time = selected.start + (source - selected.in) / speed;
+    if (time <= selected.start + 0.001) return selected.start;
+    if (time >= end - 0.001) return end;
+    return Math.max(selected.start, Math.min(end, Math.round(time * 30) / 30));
   };
-  const clips = doc.clips.flatMap((c) => intervals.flatMap((r) => {
-    const from = Math.max(c.start, r.start), to = Math.min(c.start + c.duration, r.end);
-    if (to - from < 0.04) return [];
-    const start = mapTime(from), finish = mapTime(to);
-    if (finish - start < 0.03) return [];
-    // Only the first piece of a clip arrives with its transition: the rest are jump cuts inside one shot.
-    return [{ ...c, id: crypto.randomUUID(), start, duration: finish - start, in: Math.round((c.in + (from - c.start) * clipSpeed(c)) * 1000) / 1000, transition: from > c.start + 0.001 ? "cut" as const : c.transition }];
-  }));
-  const overlays = doc.overlays.flatMap((o) => {
-    const start = mapTime(o.start), finish = mapTime(o.start + o.duration);
-    return finish - start >= 0.03 ? [{ ...o, start, duration: finish - start }] : [];
+  const cuts: { start: number; end: number }[] = [];
+  let cursor = selected.start;
+  for (const range of sourceRanges) {
+    const start = at(range.in), finish = at(range.in + range.duration);
+    if (finish - start < 0.04) continue;
+    if (start > cursor) cuts.push({ start: cursor, end: start });
+    cursor = finish;
+  }
+  if (cursor === selected.start) throw new Error(translate("The full clip was detected as silence: nothing has been deleted."));
+  if (cursor < end) cuts.push({ start: cursor, end });
+  return removeTimelineSpans(doc, cuts);
+}
+
+// Both silence detection and transcript edits pass sorted, disjoint cuts in timeline seconds.
+export function removeTimelineSpans(doc: EditDocument, cuts: { start: number; end: number }[]): EditDocument {
+  if (!cuts.length) return doc;
+  const kept: { start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const cut of cuts) {
+    if (cut.start > cursor) kept.push({ start: cursor, end: cut.start });
+    cursor = cut.end;
+  }
+  kept.push({ start: cursor, end: 7200 });
+  const mapTime = (t: number) => Math.max(0, t - cuts.reduce((n, c) => n + Math.max(0, Math.min(t, c.end) - c.start), 0));
+  const clips = doc.clips.flatMap((c) => {
+    if (!cuts.some((s) => s.start < c.start + c.duration && s.end > c.start)) {
+      const start = mapTime(c.start);
+      return [start === c.start ? c : { ...c, start }];
+    }
+    let first = true;
+    return kept.flatMap((r) => {
+      const from = Math.max(c.start, r.start), to = Math.min(c.start + c.duration, r.end);
+      if (to - from < 0.04) return [];
+      const piece: EditClip = {
+        ...c, id: first ? c.id : crypto.randomUUID(), start: mapTime(from), duration: to - from,
+        in: c.in + (from - c.start) * clipSpeed(c), transition: from > c.start + 0.001 ? "cut" : c.transition,
+      };
+      first = false;
+      return [piece];
+    });
   });
-  return { ...doc, enabled: true, duration: Math.max(0.1, Math.round((doc.duration - removed) * 1000) / 1000), clips, overlays };
+  const overlays = doc.overlays.flatMap((o) => {
+    const start = mapTime(o.start);
+    const overlap = cuts.reduce((n, c) => n + Math.max(0, Math.min(o.start + o.duration, c.end) - Math.max(o.start, c.start)), 0);
+    if (!overlap) return [start === o.start ? o : { ...o, start }];
+    const duration = o.duration - overlap;
+    return duration >= 0.04 ? [{ ...o, start, duration }] : [];
+  });
+  return { ...doc, enabled: true, duration: Math.max(0.1, Math.round(mapTime(doc.duration) * 1000) / 1000), clips, overlays };
 }

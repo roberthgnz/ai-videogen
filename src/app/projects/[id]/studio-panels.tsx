@@ -15,6 +15,8 @@ import type { VideoFormat } from "@/lib/domain";
 import type { AgentView } from "./studio";
 import { EditorIcon, type EditorIconName } from "./desktop-controls";
 import { ReferencesPanel } from "./references-panel";
+import { MusicCreator } from "./music-creator";
+import type { StudioAudio } from "./types";
 import { AssetCard, UploadingCard, type UploadingFile } from "./asset-card";
 import { fileReference } from "@/lib/editing/references";
 import { GlobalAssetCard } from "@/app/library/global-asset-card";
@@ -49,6 +51,8 @@ interface LibraryProps {
   time?: number; onSeek?: (time: number) => void;
   /** Applies a change to the montage with undo, for editing from the transcript. */
   onEditDoc?: (update: (doc: EditDocument) => EditDocument) => void;
+  /** Music made with AI, in the Audio panel. */
+  audio?: StudioAudio;
 }
 
 const CAPTION_TABS: [TranscriptView | "captions", string][] = localizedLabels((translate) => ([["words", translate("Words")], ["cleanup", "Limpieza"], ["names", "Nombres"], ["captions", translate("Subtitles")]]));
@@ -78,7 +82,7 @@ function TransitionsPanel({ doc, selected, disabled, onEffects }: { doc: EditDoc
     <div className="pro-chip-options" role="group" aria-label={translate("Camera movement")}>{EFFECT_MOTIONS.map((value) => <button type="button" key={value} title={MOTION_HINTS[value]} aria-pressed={scope === "selected" && clip?.motion === value} disabled={off || (value === "alternate" && scope === "selected")} onClick={() => onEffects(scope, { motion: value })}>{value === "alternate" ? "Alternar" : MOTION_LABELS[value]}</button>)}</div>
     <span className="pro-section-label">{translate("Speed")}</span>
     <div className="pro-chip-options" role="group" aria-label={translate("Speed")}>{SPEED_CHOICES.map((value) => <button type="button" key={value} aria-pressed={scope === "selected" && (clip?.speed ?? 1) === value} disabled={off} onClick={() => onEffects(scope, { speed: value })}>{speedLabel(value)}</button>)}</div>
-    <p className="pro-fx-note">{translate("The speed does not move the clips: each one retains its site and its duration and uses more or less material. It avoids speeding up clips with voice.")}</p>
+    <p className="pro-fx-note">{translate("If the source runs out, the clip gets shorter. The magnetic track closes the gap.")}</p>
     <p className="pro-fx-note">{translate("When applied to all, the first clip and the pieces that follow the same plane remain in cut.")}</p>
   </div>;
 }
@@ -130,7 +134,7 @@ export function WorkspaceLibrary(p: LibraryProps) {
   const selectedFile = doc.clips.find((c) => c.id === p.selected)?.assetId;
   const targetId = voiced.find((c) => c.id === captionSource)?.id ?? voiced.find((c) => c.assetId === selectedFile)?.id ?? voiced[0]?.id;
   const targetFile = voiced.find((c) => c.id === targetId)?.assetId;
-  const captions = doc.overlays.filter((o) => o.kind === "caption");
+  const captions = doc.overlays.filter((o) => o.kind === "caption").sort((a, b) => a.start - b.start);
   if (panel === "transitions") return <TransitionsPanel doc={doc} selected={p.selected} disabled={disabled} onEffects={p.onEffects} />;
   return <div className="pro-library-content">
     {(panel === "media" || panel === "audio") && <>
@@ -141,6 +145,8 @@ export function WorkspaceLibrary(p: LibraryProps) {
       </div>
 
       {scope === "project" ? <>
+        {panel === "audio" && p.audio && <MusicCreator available={p.audio.musicAi} disabled={disabled} hasMusic={p.audio.hasMusic} seconds={p.audio.musicSeconds}
+          onCreate={async (description) => { const result = await p.audio!.createMusic(description); return "error" in result ? result.error : null; }} />}
         {panel === "media" && <div className="pro-filter-tabs" role="group" aria-label={translate("File type")}>{[["all", translate("All")], ["video", translate("Video")], ["image", translate("Image")], ["audio", "Audio"]].map(([value, label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>}
         {shelf.length > 0 && <div className="pro-search"><EditorIcon name="search" /><input aria-label={translate("Search the library")} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={translate("Search…")} /></div>}
         {(shown.length > 0 || p.uploads.length > 0) && <div className="pro-asset-grid">{p.uploads.map((file) => <UploadingCard key={file.key} file={file} />)}{shown.map((asset) => <AssetCard key={asset.id} projectId={p.projectId} asset={asset} disabled={disabled} inUse={doc.clips.some((c) => c.assetId === asset.id)} onAdd={() => p.onAddAsset(asset)} onReference={() => p.onReference(fileReference(asset))} onRemove={() => p.onRemoveAsset(asset.id)} onDragStart={(e) => { e.dataTransfer.setData(ASSET_TYPE, asset.id); e.dataTransfer.setData(assetKindType(asset.kind === "audio" ? "audio" : "video"), "1"); e.dataTransfer.setData(assetSecondsType(asset.kind === "image" ? IMAGE_SECONDS : asset.duration), "1"); e.dataTransfer.effectAllowed = "copy"; }} />)}</div>}

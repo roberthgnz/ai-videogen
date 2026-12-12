@@ -1,7 +1,7 @@
 import { getLocale, t as translate } from "@/lib/i18n";
 import type { WordTiming } from "@/lib/domain";
 import { normalizeWord } from "@/lib/pipeline/alignment/segments";
-import { captionAppearanceSchema, clipSpeed, MIN_CAPTION, newOverlay, SILENCE_PAD, sourceSpan, type EditClip, type EditDocument, type EditOverlay } from "./schema";
+import { captionAppearanceSchema, clipSpeed, MIN_CAPTION, newOverlay, removeTimelineSpans, SILENCE_PAD, sourceSpan, type EditClip, type EditDocument, type EditOverlay } from "./schema";
 import type { TranscriptCorrection, TranscriptCutKind, TranscriptProposal, TranscriptState } from "./transcript-schema";
 
 /**
@@ -324,42 +324,7 @@ export function cutSeconds(doc: EditDocument, assetId: string, ranges: SourceRan
  * a cut are jump cuts, without the clip's entry transition.
  */
 export function rippleRemove(doc: EditDocument, spans: Span[]): EditDocument {
-  const cuts = mergeSpans(spans);
-  if (!cuts.length) return doc;
-  const kept: Span[] = [];
-  let cursor = 0;
-  for (const c of cuts) {
-    if (c.start > cursor) kept.push({ start: cursor, end: c.start });
-    cursor = Math.max(cursor, c.end);
-  }
-  kept.push({ start: cursor, end: LONGEST });
-  const mapRaw = (t: number) => kept.reduce((sum, k) => sum + Math.max(0, Math.min(t, k.end) - k.start), 0);
-  // Quantise cut edges, not every unrelated edit in the montage.
-  const mapTime = (t: number) => Math.max(0, t - cuts.reduce((n, c) => n + Math.max(0, Math.min(t, c.end) - c.start), 0));
-  const clips = doc.clips.flatMap((c) => {
-    if (!cuts.some((s) => s.start < c.start + c.duration && s.end > c.start)) {
-      const start = mapTime(c.start);
-      return [start === c.start ? c : { ...c, start }];
-    }
-    let first = true;
-    return kept.flatMap((r) => {
-      const from = Math.max(c.start, r.start), to = Math.min(c.start + c.duration, r.end);
-      if (to - from < 0.04) return [];
-      const start = mapTime(from), finish = mapTime(to);
-      if (finish - start < 0.04) return [];
-      const piece: EditClip = { ...c, id: first ? c.id : crypto.randomUUID(), start, duration: finish - start, in: c.in + (from - c.start) * clipSpeed(c), transition: from > c.start + 0.001 ? "cut" : c.transition };
-      first = false;
-      return [piece];
-    });
-  });
-  const overlays = doc.overlays.flatMap((o) => {
-    const start = mapTime(o.start);
-    const overlap = cuts.reduce((n, c) => n + Math.max(0, Math.min(o.start + o.duration, c.end) - Math.max(o.start, c.start)), 0);
-    if (!overlap) return [start === o.start ? o : { ...o, start }];
-    const duration = o.duration - overlap;
-    return duration >= 0.04 ? [{ ...o, start, duration }] : [];
-  });
-  return { ...doc, enabled: true, duration: Math.max(0.1, round(mapRaw(doc.duration))), clips, overlays };
+  return removeTimelineSpans(doc, mergeSpans(spans));
 }
 
 /**
@@ -580,11 +545,17 @@ export function captionsOver(doc: EditDocument, assetId: string): EditOverlay[] 
   return doc.overlays.filter((o) => o.kind === "caption" && (o.transcriptSource ? o.transcriptSource.assetId === assetId : clips.some((c) => o.start < c.start + c.duration && o.start + o.duration > c.start)));
 }
 
+export function replaceSourceCaptions(doc: EditDocument, assetId: string, captions: EditOverlay[]): EditOverlay[] {
+  if (!captions.length) return doc.overlays;
+  const previous = new Set(captionsOver(doc, assetId));
+  return [...doc.overlays.filter((o) => !previous.has(o)), ...captions];
+}
+
 /** Words belonging to a cue, with a conservative fallback for montages saved before ownership existed. */
 export function captionWordTimings(doc: EditDocument, assetId: string, words: WordTiming[], cue: EditOverlay, timings = placeWords(doc, assetId, words)): PlacedWord[] {
   if (cue.kind !== "caption" || (cue.transcriptSource && cue.transcriptSource.assetId !== assetId)) return [];
   const placed = timings.filter((w) => w.at !== null && w.text).sort((a, b) => a.at! - b.at!);
-  if (cue.transcriptSource) {
+  if (cue.transcriptSource?.words.length) {
     const indices = new Set(cue.transcriptSource.words);
     return placed.filter((w) => indices.has(w.index));
   }

@@ -8,6 +8,7 @@ export type StepStatus = (typeof STEP_STATUSES)[number];
 
 export const VIDEO_FORMATS = ["vertical", "horizontal"] as const;
 export type VideoFormat = (typeof VIDEO_FORMATS)[number];
+export const MAX_PROJECT_TITLE_CHARS = 120;
 
 export const FORMAT_SIZE: Record<VideoFormat, { width: number; height: number }> = {
   vertical: { width: 1080, height: 1920 },

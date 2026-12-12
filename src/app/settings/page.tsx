@@ -34,6 +34,7 @@ async function SettingsLoader() {
     // With Claude Code or Codex running the agent, the key is only needed for writing scripts.
     { id: "anthropic", label: getAppSettings().agentProvider === "anthropic" ? t("Agent and scripts") : t("Scripts"), detail: `Anthropic · ${e.ANTHROPIC_MODEL}`, ready: !!e.ANTHROPIC_API_KEY },
     { id: "tts", label: "Voces IA", detail: provider === "fishaudio" ? "Fish Audio" : "ElevenLabs", ready: !!(provider === "fishaudio" ? e.FISH_AUDIO_API_KEY : e.ELEVENLABS_API_KEY) },
+    { id: "music", label: t("AI music"), detail: "Google Lyria", ready: !!e.GEMINI_API_KEY },
     { id: "pixabay", label: t("Video and stock images"), detail: "Pixabay", ready: !!e.PIXABAY_API_KEY },
   ];
   const providers = (await allProviderStatuses()).map(publicStatus);

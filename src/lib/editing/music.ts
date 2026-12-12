@@ -19,6 +19,17 @@ export function speechClips(doc: EditDocument): EditClip[] {
   });
 }
 
+/** The music under the video: the longest sound on the timeline that is not a voice (effects are short). */
+export function musicBed(doc: EditDocument, except?: string): EditClip | undefined {
+  const total = editDuration(doc);
+  return doc.clips
+    .filter((c) => {
+      const asset = assetOf(doc, c);
+      return c.assetId !== except && asset?.kind === "audio" && !isNarration(asset) && c.duration >= Math.min(8, total / 2);
+    })
+    .sort((a, b) => b.duration - a.duration)[0];
+}
+
 /** Where the picture ends: the last video or image clip. 0 when there is none. */
 export function pictureEnd(doc: EditDocument): number {
   return Math.max(0, ...doc.clips.filter((c) => assetOf(doc, c)?.kind !== "audio").map((c) => c.start + c.duration));

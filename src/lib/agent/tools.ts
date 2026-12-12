@@ -1,7 +1,7 @@
 import { t as translate, getLocale } from "@/lib/i18n";
 import { z } from "zod";
 import { saveEditDocument } from "@/lib/editing/repository";
-import { videoDirectionSchema, captionAppearanceSchema, referenceAnalysisSchema, editClipSchema, overlaySchema, newOverlay, editDuration, captionsForClips, keptRanges, rippleSilences, referenceAssetIds, type EditAsset } from "@/lib/editing/schema";
+import { videoDirectionSchema, captionAppearanceSchema, referenceAnalysisSchema, editClipSchema, overlaySchema, newOverlay, editDuration, captionsForClips, keptRanges, rippleSilences, sourceSpan, referenceAssetIds, type EditAsset } from "@/lib/editing/schema";
 import { studyReference } from "@/lib/editing/reference-study";
 import { analyzeMedia } from "@/lib/editing/media";
 import { addVoiceover } from "@/lib/editing/voiceover";
@@ -19,7 +19,7 @@ import { buildScriptTimeline, hasScriptTimeline } from "@/lib/editing/script-tim
 import { arrangeClips } from "@/lib/editing/arrange";
 import { assetOverviews } from "@/lib/editing/overview";
 import { applyClipEffects, CLIP_TRANSITIONS, EFFECT_MOTIONS } from "@/lib/editing/effects";
-import { montageCaptions } from "@/lib/editing/transcript";
+import { montageCaptions, replaceSourceCaptions } from "@/lib/editing/transcript";
 import { TRANSCRIPT_TOOLS } from "./transcript-tools";
 import {
   CAPTION_STYLES,
@@ -56,6 +56,7 @@ import { PRESET_IDS, STYLE_PRESETS } from "@/presets";
 import { convertContent, emptyContent } from "@/templates/registry";
 import { describeStyleForAgent, STYLE_TOOLS } from "@/lib/style-profile/agent";
 import { PASS_TOOLS } from "./pass-tools";
+import { AUDIO_TOOLS } from "./audio-tools";
 import { GRAPHIC_TOOLS } from "./graphic-tools";
 import { COMPOSITION_TOOLS } from "./composition-tools";
 import { isGraphic } from "@/lib/editing/graphics";
@@ -1043,13 +1044,13 @@ const analyzeWorkspaceMedia = tool({
       const targets = cur.edit.clips.filter((c) => c.assetId === asset.id);
       // With word timings the subtitles follow the words that are in the montage (also after cutting phrases).
       const captions = !input.addCaptions ? [] : "words" in result && result.words ? montageCaptions(cur.edit, asset.id, result.words, cur.edit.overlays.find((o) => o.kind === "caption")) : captionsForClips(result.captions, targets);
-      const overlays = input.addCaptions ? [...cur.edit.overlays.filter((o) => o.kind !== "caption" || !targets.some((c) => o.start < c.start + c.duration && o.start + o.duration > c.start)), ...captions] : cur.edit.overlays;
+      const overlays = replaceSourceCaptions(cur.edit, asset.id, captions);
       const edit = { ...cur.edit, enabled: cur.edit.enabled || captions.length > 0, overlays, assets: cur.edit.assets.map((a) => a.id === asset.id ? { ...a, context: translate("Transcript of the original audio:\n{0}", result.captions!.map((o) => `${o.start.toFixed(2)} s: ${o.text}`).join("\n")).slice(0, 16000) } : a) };
       saveEditDocument(p.id, edit, true);
       return translate("Transcript saved in the context of the file. {0} subtitles added to the tracks.", captions.length);
     }
     if ("log" in result && typeof result.log === "string" && target) {
-      const ranges = keptRanges(result.log, target.in, target.duration);
+      const ranges = keptRanges(result.log, target.in, sourceSpan(target));
       if (!ranges.length) throw new Error(translate("The full clip was detected as silence: nothing has been deleted."));
       const next = rippleSilences(p.edit, target, ranges);
       saveEditDocument(p.id, next);
@@ -1071,6 +1072,7 @@ export const AGENT_TOOLS = [
   ...TRANSCRIPT_TOOLS,
   editWorkspace,
   addVoiceoverTool,
+  ...AUDIO_TOOLS,
   arrangeClipsTool,
   setClipEffects,
   syncMusicToBeats,

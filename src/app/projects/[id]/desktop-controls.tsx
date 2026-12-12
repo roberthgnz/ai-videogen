@@ -102,12 +102,14 @@ export function NumberField({ label, value, onChange, disabled, min = 0, max, st
 }
 
 export function VolumeField({ value, onChange, disabled }: { value: number; onChange: (value: number) => void; disabled: boolean }) {
-  const [draft, setDraft] = useState<number | null>(null);
   const beforeMute = useRef(1);
-  const percent = draft ?? Math.round(value * 100);
+  const percent = Math.round(value * 100);
   return <div className="space-y-2"><div className="flex items-center justify-between text-[11px] text-muted"><span>{translate("Clip volume")}</span><span className="font-mono tabular-nums">{percent}%</span></div>
     <div className="flex items-center gap-2"><ToolButton icon={value === 0 ? "muted" : "volume"} label={value === 0 ? "Activar audio del clip" : translate("Silent clip")} disabled={disabled} onClick={() => { if (value > 0) { beforeMute.current = value; onChange(0); } else onChange(beforeMute.current); }} />
-      <Slider.Root className="editor-slider" min={0} max={100} step={1} value={[percent]} disabled={disabled} onValueChange={([level]) => setDraft(level)} onValueCommit={([level]) => { setDraft(null); if (level / 100 !== value) onChange(level / 100); }}>
+      <Slider.Root className="editor-slider" min={0} max={100} step={1} value={[percent]} disabled={disabled} onValueChange={([level]) => {
+        if (value > 0 && !level) beforeMute.current = value;
+        if (level !== percent) onChange(level / 100);
+      }}>
         <Slider.Track className="editor-slider-track"><Slider.Range className="editor-slider-range" /></Slider.Track><Slider.Thumb className="editor-slider-thumb" aria-label={translate("Clip volume")} />
       </Slider.Root>
     </div>

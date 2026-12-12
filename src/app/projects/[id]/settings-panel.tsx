@@ -11,7 +11,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { CaptionStyleId, TransitionId, VideoFormat } from "@/lib/domain";
 import { PRESET_IDS, STYLE_PRESETS, type PresetId } from "@/presets";
 import type { Settings } from "./editor-state";
+import { MusicCreator } from "./music-creator";
 import { VoicePicker } from "./voice-picker";
+import { VoiceSwitcher } from "./voice-switcher";
 
 const CAPTION_STYLE_OPTIONS: { id: CaptionStyleId; label: string; hint: string }[] = localizedLabels((t) => ([
   { id: "pop", label: "Pop", hint: t("1-3 giant words") },
@@ -37,11 +39,17 @@ export function SettingsPanel({
   onChange,
   audioLibrary,
   readOnly,
+  voice,
+  music,
 }: {
   settings: Settings;
   onChange: (settings: Settings) => void;
   audioLibrary: { music: string[]; sfx: number };
   readOnly: boolean;
+  /** The video already has a voice: changing it is applied at once (every scene, and the timeline). */
+  voice?: { current: string | null; onApply: (voiceId: string) => Promise<string | null> };
+  /** Music made with AI, for this video. */
+  music?: { available: boolean; seconds: number; hasMusic: boolean; onCreate: (description: string) => Promise<string | null> };
 }) {
   const id = useId();
   const router = useRouter();
@@ -73,6 +81,12 @@ export function SettingsPanel({
   return (
     <fieldset disabled={readOnly} className="min-w-0 space-y-5">
       <legend className="sr-only">{t("Video settings")}</legend>
+
+      <Field label={t("Voice")} htmlFor={`${id}-voice`} hint={voice ? undefined : t("Press ▶ to listen to each voice before choosing.")}>
+        {voice
+          ? <VoiceSwitcher current={voice.current} disabled={readOnly} onApply={voice.onApply} />
+          : <VoicePicker id={`${id}-voice`} value={settings.voiceId} disabled={readOnly} onChange={(voiceId) => set({ voiceId })} />}
+      </Field>
 
       <section className="space-y-2">
         <h3 className="text-xs text-muted">{t("Style")}</h3>
@@ -191,6 +205,7 @@ export function SettingsPanel({
           {strayMusic && <SelectItem value={settings.music}>{settings.music}{t("(not in your library)")}</SelectItem>}
         </Select>
       </Field>
+      {music && <MusicCreator available={music.available} disabled={readOnly} hasMusic={music.hasMusic} seconds={music.seconds} onCreate={music.onCreate} />}
 
       <div className="flex items-start justify-between gap-3">
         <div>
@@ -204,9 +219,6 @@ export function SettingsPanel({
         <Switch id={`${id}-sfx`} checked={settings.sfx} disabled={readOnly} onCheckedChange={(sfx) => set({ sfx })} />
       </div>
 
-      <Field label={t("Voice")} htmlFor={`${id}-voice`}>
-        <VoicePicker id={`${id}-voice`} value={settings.voiceId} onChange={(voiceId) => set({ voiceId })} />
-      </Field>
     </fieldset>
   );
 }

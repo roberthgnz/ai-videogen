@@ -1,7 +1,7 @@
 "use client";
 
 import { t as translate } from "@/lib/i18n";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, useTransition, type Ref } from "react";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -9,15 +9,17 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/compo
 import { estimateSeconds, MAX_SCENES } from "@/lib/script/schema";
 import { convertContent, emptyContent } from "@/templates/registry";
 import type { TemplateId } from "@/lib/domain";
+import { isNarration } from "@/lib/editing/music";
 import { EditorIcon } from "./desktop-controls";
 import { initialEditorState, onScreenText, snapshot, toEditable, type SceneState } from "./editor-state";
 import { generateScriptAction, generateVoiceAction, findVisualsAction, saveProjectAction, saveGenerationSettingsAction, sceneAudioAction, startVideoAction } from "./actions";
+import { changeVoiceAction, createMusicAction } from "./audio-actions";
 import { SettingsPanel } from "./settings-panel";
 import { SceneInspector } from "./scene-inspector";
 import { SceneAudio, VOICE_STATUS } from "./scene-audio";
 import { SceneShots } from "./scene-shots";
 import { narrationSeconds, sceneSpans, totalOf } from "./timeline-math";
-import type { EditorProject } from "./types";
+import type { EditorProject, StudioAudio } from "./types";
 import "./script-tools.css";
 
 /**
@@ -26,7 +28,12 @@ import "./script-tools.css";
  * end of the list, where it would be off screen). What is not saved says so in a bar with its two ways out,
  * and the panel has one main action; the rest are one level down, in «Más».
  */
-export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab: shownTab, onTabChange, onFocusScene }: { project: EditorProject; disabled: boolean; onLoadVideo: () => void; onDirtyChange: (dirty: boolean) => void; tab?: "scenes" | "settings"; onTabChange?: (tab: "scenes" | "settings") => void; onFocusScene?: (index: number, span: { start: number; duration: number }, force?: boolean) => void }) {
+export function ScriptTools({ project, title, format, onFormatChange, saveRef, disabled, onLoadVideo, onDirtyChange, tab: shownTab, onTabChange, onFocusScene, audio }: {
+  project: EditorProject; title: string; format: EditorProject["format"]; onFormatChange: (format: EditorProject["format"]) => void;
+  saveRef: Ref<() => Promise<boolean>>; disabled: boolean; onLoadVideo: () => void; onDirtyChange: (dirty: boolean) => void;
+  tab?: "scenes" | "settings"; onTabChange?: (tab: "scenes" | "settings") => void;
+  onFocusScene?: (index: number, span: { start: number; duration: number }, force?: boolean) => void; audio?: StudioAudio;
+}) {
   const router = useRouter();
   const initial = useMemo(() => initialEditorState(project), [project]);
   const [draft, setDraft] = useState(initial);
@@ -45,8 +52,12 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
   const dirty = snapshot(draft) !== synced;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   const source = snapshot(initial);
-  if (source !== incoming) {
-    if (!dirty) { setDraft(initial); setSynced(source); }
+  if (source !== incoming && !dirty) {
+    const index = draft.scenes.findIndex((s) => s.key === selected);
+    if (selected && !initial.scenes.some((s) => s.key === selected)) {
+      setSelected(draft.scenes[index]?.id ? null : initial.scenes[index]?.key ?? null);
+    }
+    setDraft(initial); setSynced(source);
     setIncoming(source);
   }
   const audioBusy = Object.values(project.audio).some((audio) => audio.status === "running");
@@ -68,6 +79,7 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
   const scene = draft.scenes.find((item) => item.key === selected);
   const index = scene ? draft.scenes.indexOf(scene) : -1;
   const blocked = disabled || pending;
+  const settings = { ...draft.settings, format };
   const topic = draft.settings.topic.trim();
   const savedNarration = (id: string | undefined) => (id ? project.scenes.find((item) => item.id === id)?.narration : undefined);
   // As the video will be: the real voice where it still says what the script says, else an estimate.
@@ -90,15 +102,15 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
     }
   }, [selected, index, spans, onFocusScene]);
   async function save() {
-    const result = draft.scenes.length
-      ? await saveProjectAction(project.id, { settings: draft.settings, script: { title: draft.title || project.topic || translate("My video"), scenes: draft.scenes.map(toEditable) } })
-      : await saveGenerationSettingsAction(project.id, draft.settings);
+    const result = draft.scenes.length || project.scenes.length
+      ? await saveProjectAction(project.id, { settings, script: { title, scenes: draft.scenes.map(toEditable) } })
+      : await saveGenerationSettingsAction(project.id, settings);
     if (!result.ok) {
       // Open the first scene that has a problem: the reason is written on it.
       const found = result.sceneIssues ?? {};
       const first = Object.keys(found).map(Number).sort((a, b) => a - b)[0];
       setIssues(found);
-      if (first !== undefined && draft.scenes[first]) setSelected(draft.scenes[first].key);
+      if (first !== undefined && draft.scenes[first]) { setTab("scenes"); setSelected(draft.scenes[first].key); }
       throw new Error(result.error);
     }
     setIssues({});
@@ -108,17 +120,26 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
     startTransition(async () => {
       setError(null);
       try {
-        if (saveFirst) await save();
-        if (replace) setSynced(snapshot(draft));
+        if (saveFirst && dirty) await save();
         const result = await action();
         if (!result.ok) throw new Error(result.error);
+        if (replace) setSynced(snapshot(draft));
         router.refresh();
       } catch (error) {
-        if (replace) setSynced(synced);
         setError(error instanceof Error ? error.message : translate("The operation could not be completed."));
       }
     });
   }
+  function saveDraft() {
+    if (!blocked && dirty) run(async () => { await save(); return { ok: true }; }, false);
+  }
+  useImperativeHandle(saveRef, () => async () => {
+    if (!dirty) return true;
+    if (blocked) return false;
+    setError(null);
+    try { await save(); return true; }
+    catch (e) { setError(e instanceof Error ? e.message : translate("The operation could not be completed.")); return false; }
+  });
   function patch(patch: Partial<SceneState>) { setDraft((current) => ({ ...current, scenes: current.scenes.map((item) => item.key === selected ? { ...item, ...patch } : item) })); }
   function addScene() {
     const key = crypto.randomUUID();
@@ -141,11 +162,29 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
   /** Back to what is saved: the way out of an edit (or a removed scene) the user did not mean. */
   function discard() {
     setDraft(initial);
+    setSynced(source);
     setSelected(null);
     setError(null);
     setIssues({});
   }
-  const rewrite = () => run(() => generateScriptAction(project.id, draft.settings), false, true);
+  const rewrite = () => run(() => generateScriptAction(project.id, settings), false, true);
+  // Once there is a voice (in a scene or on the timeline), choosing another one applies it at once.
+  const hasVoice = Object.values(project.audio).some((a) => a.status !== "none") || project.edit.clips.some((c) => { const a = project.edit.assets.find((x) => x.id === c.assetId); return !!a && isNarration(a); });
+  /** Another voice for the whole video: what is typed here is saved first, so nothing is lost. */
+  async function applyVoice(voiceId: string): Promise<string | null> {
+    try { if (dirty) await save(); } catch (e) { return e instanceof Error ? e.message : translate("The operation could not be completed."); }
+    const problem = audio ? await audio.changeVoice(voiceId) : await changeVoiceAction(project.id, voiceId).then((r) => (r.ok ? null : r.error));
+    router.refresh();
+    return problem;
+  }
+  async function createMusic(description: string): Promise<string | null> {
+    const result = audio ? await audio.createMusic(description) : await createMusicAction(project.id, description, false).then((r) => (r.ok ? { name: r.name } : { error: r.error }));
+    if ("error" in result) return result.error;
+    // The project already uses it; a draft with other changes keeps it too when it is saved.
+    if (dirty) setDraft((current) => ({ ...current, settings: { ...current.settings, music: result.name } }));
+    router.refresh();
+    return null;
+  }
   const hasVideo = project.videos.some((video) => video.status === "done");
   const problem = error ?? project.scriptError;
 
@@ -157,7 +196,12 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
     <div className="unified-script-content">
       {/* What went wrong, where it is seen: at the top, not under a list that scrolls. */}
       {problem && <p role="alert" className="script-error">{problem}</p>}
-      {tab === "settings" ? <SettingsPanel settings={draft.settings} onChange={(settings) => setDraft({ ...draft, settings })} audioLibrary={project.audioLibrary} readOnly={blocked} /> : draft.scenes.length === 0 ? <div className="script-empty">
+      {tab === "settings" ? <SettingsPanel settings={settings} onChange={(next) => {
+        if (next.format !== format) onFormatChange(next.format);
+        setDraft({ ...draft, settings: { ...next, format: draft.settings.format } });
+      }} audioLibrary={project.audioLibrary} readOnly={blocked}
+        voice={hasVoice ? { current: project.voiceId, onApply: applyVoice } : undefined}
+        music={{ available: project.musicAi, seconds: audio?.musicSeconds ?? draft.settings.targetDurationSec, hasMusic: audio?.hasMusic ?? false, onCreate: createMusic }} /> : draft.scenes.length === 0 ? <div className="script-empty">
         <span><EditorIcon name="script" /></span>
         <h3>{translate("No script yet")}</h3>
         <p>{translate("Ask the agent in the chat, with your words, or write it here scene by scene.")}</p>
@@ -191,7 +235,10 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
                 shots={scene.id && images > 0 ? <SceneShots projectId={project.id} sceneId={scene.id} shots={project.shots[scene.id] ?? []} credit={project.visuals.credit} disabled={blocked || dirty} /> : null}
                 shotsHint={scene.id ? translate("This scene has no images yet. They are sought alone when generating the video, or now with \"More › Search for images.\"") : translate("Save the changes to be able to search for images for this scene.")}
                 audio={<SceneAudio info={scene.id ? project.audio[scene.id] : undefined} unsaved={!scene.id || savedNarration(scene.id) !== scene.narration} busy={blocked} onGenerate={(force) => { if (scene.id) run(() => sceneAudioAction(project.id, scene.id!, force)); }} />}
-                preview={scene.id ? <Button size="sm" variant="outline" className="script-preview" disabled={blocked || dirty} title={dirty ? "Guarda los cambios primero" : translate("A quick draft of this scene alone")} onClick={() => run(() => startVideoAction(project.id, { source: "script", sceneId: scene.id, quality: "draft" }))}>{translate("See how this scene is left")}</Button> : null} /></div>}
+                preview={scene.id ? <>
+                  <Button size="sm" variant="outline" className="script-preview" disabled={blocked || dirty} title={dirty ? "Guarda los cambios primero" : translate("A quick draft of this scene alone")} onClick={() => run(() => startVideoAction(project.id, { source: "script", sceneId: scene.id, quality: "draft", format }))}>{translate("See how this scene is left")}</Button>
+                  {project.previews[scene.id]?.url && <video className="w-full rounded-lg" aria-label={translate("Preview of the scene {0}", number + 1)} src={project.previews[scene.id].url ?? undefined} controls playsInline preload="metadata" />}
+                </> : null} /></div>}
             </li>;
           })}
         </ol>
@@ -202,10 +249,10 @@ export function ScriptTools({ project, disabled, onLoadVideo, onDirtyChange, tab
       {dirty && <div className="script-save" role="status">
         <span>{translate("Unsaved changes")}</span>
         <Button variant="ghost" size="sm" disabled={blocked} onClick={discard}>{translate("Discard")}</Button>
-        <Button variant="primary" size="sm" disabled={blocked} onClick={() => run(async () => { await save(); return { ok: true }; }, false)}>{pending ? translate("Saving…") : translate("Save")}</Button>
+        <Button variant="primary" size="sm" disabled={blocked} onClick={saveDraft}>{pending ? translate("Saving…") : translate("Save")}</Button>
       </div>}
       <div className="script-actions">
-        <Button variant="primary" size="sm" disabled={blocked || !draft.scenes.length} onClick={() => run(() => startVideoAction(project.id, { source: "script" }))}>{translate("Generate video of the script")}</Button>
+        <Button variant="primary" size="sm" disabled={blocked || !draft.scenes.length} onClick={() => run(() => startVideoAction(project.id, { source: "script", format }))}>{translate("Generate video of the script")}</Button>
         <Menu>
           <MenuTrigger asChild><Button variant="outline" size="sm" aria-label={translate("More actions of the script")}>{translate("More")}</Button></MenuTrigger>
           <MenuContent side="top" className="min-w-[250px]">

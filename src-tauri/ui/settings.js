@@ -1,7 +1,7 @@
 /* Stored secrets never cross IPC back to this local settings window. */
 const invoke = window.__TAURI__.core.invoke;
-const keys = ["ANTHROPIC_API_KEY", "FISH_AUDIO_API_KEY", "ELEVENLABS_API_KEY", "PIXABAY_API_KEY"];
-const names = ["Anthropic", "Fish Audio", "ElevenLabs", "Pixabay"];
+const keys = ["ANTHROPIC_API_KEY", "FISH_AUDIO_API_KEY", "ELEVENLABS_API_KEY", "GEMINI_API_KEY", "PIXABAY_API_KEY"];
+const names = ["Anthropic", "Fish Audio", "ElevenLabs", "Google Gemini (Lyria)", "Pixabay"];
 const fields = document.getElementById("providers");
 const status = document.getElementById("status");
 for (let index = 0; index < keys.length; index++) {

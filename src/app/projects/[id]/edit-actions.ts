@@ -1,14 +1,12 @@
 "use server";
 
 import { t as translate } from "@/lib/i18n";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { storagePaths } from "@/lib/storage";
 import { isAgentBusy } from "@/lib/agent/run";
 import { getProject } from "@/lib/projects";
 import { editDetailsSchema, saveEditDocument } from "@/lib/editing/repository";
+import { placeAsset } from "@/lib/editing/place";
 import type { EditAsset, EditDocument } from "@/lib/editing/schema";
 import { getGlobalAsset, importGlobalAssetToProject } from "@/lib/global-assets";
 
@@ -45,20 +43,19 @@ export async function loadRenderedVideoAction(projectId: string) {
     if (!video?.outputPath || !video.durationSec) throw new Error(translate("It generates a video first or it matters one of your files."));
     const existing = p.edit.assets.find((asset) => asset.path === video.outputPath);
     if (existing && p.edit.clips.some((clip) => clip.assetId === existing.id)) return { ok: true as const, edit: p.edit };
-    const id = crypto.randomUUID();
-    const edit = saveEditDocument(projectId, { ...p.edit, enabled: true, duration: video.durationSec,
-      assets: existing ? p.edit.assets : [...p.edit.assets, { id, name: p.title || translate("Video generated"), path: video.outputPath, kind: "video", duration: video.durationSec, width: video.width, height: video.height, hasAudio: true, context: translate("Video generated in this project.") }],
-      clips: [...p.edit.clips, { id: crypto.randomUUID(), assetId: existing?.id ?? id, start: 0, in: 0, duration: video.durationSec, volume: 1, fit: "contain" }],
-    }, true);
+    const asset: EditAsset = existing ?? {
+      id: crypto.randomUUID(), name: p.title || translate("Video generated"), path: video.outputPath,
+      kind: "video", duration: video.durationSec, width: video.width, height: video.height,
+      hasAudio: true, context: translate("Video generated in this project."),
+    };
+    const base = existing ? p.edit : { ...p.edit, assets: [...p.edit.assets, asset] };
+    const edit = saveEditDocument(projectId, placeAsset(base, asset), true);
     refresh();
     return { ok: true as const, edit };
   } catch (e) { return { ok: false as const, error: errorText(e, translate("You couldn't load the video.")) }; }
 }
 
-/**
- * Takes a file out of the project: its entry in the library and its folder on disk. Refuses while the
- * file is on the timeline or guides the agent as a reference, so nothing in the montage loses its media.
- */
+// The global library and other projects may share this path. Only detach it from this project.
 export async function removeAssetAction(projectId: string, assetId: string): Promise<{ ok: true; edit: EditDocument } | { ok: false; error: string }> {
   try {
     if (typeof assetId !== "string" || !/^[\w-]{8,64}$/.test(assetId)) throw new Error(translate("Invalid file."));
@@ -70,9 +67,6 @@ export async function removeAssetAction(projectId: string, assetId: string): Pro
     if (p.edit.clips.some((c) => c.assetId === assetId)) throw new Error(translate("He's on the timeline, get him out of there first."));
     if (p.edit.references.some((r) => r.assetId === assetId)) throw new Error(translate("It's a reference: remove it in References first."));
     const edit = saveEditDocument(projectId, { ...p.edit, assets: p.edit.assets.filter((a) => a.id !== assetId) }, true);
-    // Only the folder the import created for this file, never anything outside the project.
-    const dir = path.join(storagePaths.project(projectId), "media", assetId);
-    if (path.relative(storagePaths.project(projectId), dir).startsWith("media")) await fs.rm(dir, { recursive: true, force: true });
     refresh();
     return { ok: true, edit };
   } catch (e) {

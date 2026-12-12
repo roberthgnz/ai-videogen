@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@/components/ui/dropdown-menu";
 import { deleteProjectFromHomeAction, renameProjectAction } from "./actions";
 import { openProjectWindow, saveVideo } from "@/lib/desktop";
+import { MAX_PROJECT_TITLE_CHARS } from "@/lib/domain";
 
 /**
  * The "⋯" on a project card: open, rename, download the finished video and
@@ -27,7 +28,7 @@ export function ProjectCardMenu({ id, name, downloadUrl, libraryCount = 0 }: { i
     <>
       <Menu>
         <MenuTrigger asChild>
-          <button type="button" className="project-card-menu" aria-label={`Acciones de «${name}»`}>
+          <button type="button" className="project-card-menu" aria-label={translate("Actions for {0}", name)}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
               <circle cx="5" cy="12" r="1.9" />
               <circle cx="12" cy="12" r="1.9" />
@@ -67,7 +68,7 @@ export function ProjectCardMenu({ id, name, downloadUrl, libraryCount = 0 }: { i
               <input
                 autoFocus
                 value={draft}
-                maxLength={120}
+                maxLength={MAX_PROJECT_TITLE_CHARS}
                 onChange={(e) => setDraft(e.target.value)}
                 onFocus={(e) => e.currentTarget.select()}
                 aria-label={translate("Project name")}

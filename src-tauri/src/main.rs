@@ -31,10 +31,11 @@ use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_fs::FsExt;
 
-const KEYS: [&str; 4] = [
+const KEYS: [&str; 5] = [
     "ANTHROPIC_API_KEY",
     "FISH_AUDIO_API_KEY",
     "ELEVENLABS_API_KEY",
+    "GEMINI_API_KEY",
     "PIXABAY_API_KEY",
 ];
 

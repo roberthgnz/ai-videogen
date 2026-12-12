@@ -88,7 +88,7 @@ export function AssetCard({ projectId, asset, disabled, inUse, onAdd, onReferenc
       </Dialog.Portal>
     </Dialog.Root>
     <ConfirmDialog open={confirming} onOpenChange={(open) => { if (!removing) setConfirming(open); }} title={translate("Remove \"{0}\"?", asset.name)}
-      description={translate("The file of this project is deleted. The original of your computer is not touched.")} confirmLabel="Quitar archivo" pending={removing} error={error}
+      description={translate("The file will only be removed from this project. Other projects and the global library keep their copies.")} confirmLabel={translate("Remove File")} pending={removing} error={error}
       onConfirm={async () => { setRemoving(true); const failed = await onRemove(); setRemoving(false); if (failed) setError(failed); else setConfirming(false); }} />
   </div>;
 }

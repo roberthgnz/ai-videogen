@@ -16,7 +16,7 @@ const platform = buildPlatform();
 const lockPath = path.join(root, "desktop", "artifacts.lock.json");
 const update = process.argv.includes("--update-lock");
 let lock = await fs.readFile(lockPath, "utf8").then(JSON.parse).catch(() => ({}));
-const secrets = ["ANTHROPIC_API_KEY", "FISH_AUDIO_API_KEY", "ELEVENLABS_API_KEY", "PIXABAY_API_KEY"];
+const secrets = ["ANTHROPIC_API_KEY", "FISH_AUDIO_API_KEY", "ELEVENLABS_API_KEY", "GEMINI_API_KEY", "PIXABAY_API_KEY"];
 
 function run(executable, args, options = {}) {
   return new Promise((resolve, reject) => {

@@ -42,6 +42,7 @@ Copy [`.env.example`](.env.example) to `.env.local`, fill in the settings for th
 | Manual editing, text, local subtitles, and export | No keys |
 | Script generation from a topic | `ANTHROPIC_API_KEY` |
 | Synthetic narration | `FISH_AUDIO_API_KEY` or `ELEVENLABS_API_KEY`. Choose a project voice or set `TTS_DEFAULT_VOICE_ID`. |
+| Background music made with AI | `GEMINI_API_KEY` (Google Lyria, paid per track). With no key, music comes from your library. |
 | Stock footage | `PIXABAY_API_KEY`. With no key, generated scenes use an animated background. |
 | Studio assistant | `ANTHROPIC_API_KEY`, or an installed and signed-in Claude Code or Codex. Choose an engine under **Settings → Agent**. |
 

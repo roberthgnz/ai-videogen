@@ -1,4 +1,5 @@
 import type { Video } from "@/lib/db/schema";
+import { env } from "@/lib/env";
 import { expectedAudioHashes, sceneAudioError, sceneAudioStatus } from "@/lib/pipeline/steps/tts";
 import { videoStep, videoView } from "@/lib/pipeline/steps/video";
 import { listMusic, listSfx } from "@/lib/pipeline/audio/music";
@@ -54,6 +55,7 @@ export function projectView(project: ProjectWithRelations): EditorProject {
     music: project.music,
     sfx: project.sfx,
     audioLibrary: { music: listMusic(), sfx: listSfx().length },
+    musicAi: !!env().GEMINI_API_KEY,
     scriptStatus: project.scriptStatus,
     scriptError: project.scriptError,
     scenes: project.scenes.map((s) => ({

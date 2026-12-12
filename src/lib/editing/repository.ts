@@ -2,12 +2,13 @@ import { t as translate } from "@/lib/i18n";
 import { eq } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
+import { MAX_PROJECT_TITLE_CHARS, VIDEO_FORMATS } from "@/lib/domain";
 import { getProject } from "@/lib/projects";
 import { editDocumentSchema, type EditDocument } from "./schema";
 import { z } from "zod";
 import { invalidatePassesForEdit } from "./pass-state";
 
-export const editDetailsSchema = z.object({ title: z.string().trim().min(1).max(80), format: z.enum(["vertical", "horizontal"]) });
+export const editDetailsSchema = z.object({ title: z.string().trim().min(1).max(MAX_PROJECT_TITLE_CHARS), format: z.enum(VIDEO_FORMATS) });
 export type EditDetails = z.infer<typeof editDetailsSchema>;
 
 /** Asset paths and metadata are server-owned; client edits can only use registered assets. */

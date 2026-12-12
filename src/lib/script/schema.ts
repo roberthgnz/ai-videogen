@@ -1,6 +1,6 @@
 import { t as translate } from "@/lib/i18n";
 import { z } from "zod";
-import { TEMPLATE_IDS } from "../domain";
+import { MAX_PROJECT_TITLE_CHARS, TEMPLATE_IDS } from "../domain";
 import { bulletsContentSchema } from "@/templates/bullets";
 import { introContentSchema } from "@/templates/intro";
 import { outroContentSchema } from "@/templates/outro";
@@ -77,7 +77,7 @@ export const editableSceneSchema = z.object({
 });
 
 export const editableScriptSchema = z.object({
-  title: z.string().max(MAX_TITLE_CHARS),
+  title: z.string().max(MAX_PROJECT_TITLE_CHARS),
   scenes: z.array(editableSceneSchema).max(MAX_SCENES),
 });
 

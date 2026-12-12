@@ -37,10 +37,11 @@ function choiceLabel(choice: AgentChoice, model: EngineModel | undefined): strin
  * models in the middle, reasoning levels on the right. A click saves it (Ajustes keeps the same values) and the
  * next message runs with it.
  */
-export function AgentModelPicker({ initial, busy, side = "top", align = "end" }: {
+export function AgentModelPicker({ initial, busy, disabled, side = "top", align = "end" }: {
   initial?: AgentPickerState;
   /** The agent is working: the change applies from the next message. */
   busy?: boolean;
+  disabled?: boolean;
   side?: "top" | "bottom";
   align?: "start" | "end";
 }) {
@@ -98,7 +99,7 @@ export function AgentModelPicker({ initial, busy, side = "top", align = "end" }:
 
   return <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (next) { setView(choice?.provider ?? "anthropic"); setError(null); } }}>
     <Popover.Trigger asChild>
-      <button type="button" className="model-picker-trigger" disabled={!choice} title={translate("Model of the agent: {0}", label)} aria-label={translate("Model of the agent: {0}", label)}>
+      <button type="button" className="model-picker-trigger" disabled={disabled || !choice} title={translate("Model of the agent: {0}", label)} aria-label={translate("Model of the agent: {0}", label)}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z" /></svg>
         <span>{label}</span>
         <svg className="model-picker-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 9l6 6 6-6" /></svg>

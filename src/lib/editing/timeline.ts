@@ -117,7 +117,7 @@ const isMain = (i: TimelineItem) => i.kind === "video" && i.track === 0;
  * The magnetic main track: the picture clips of video track 0 play back to back from 0, in `order`
  * (by default, the order they are in), so nothing there leaves a black gap or overlaps.
  */
-function packMain(doc: EditDocument, order?: string[]): EditDocument {
+export function packMain(doc: EditDocument, order?: string[]): EditDocument {
   // The saved tracks as they are (callers wrote them all down): a clip just put on the track may still overlap others.
   const kinds = new Map(doc.assets.map((a) => [a.id, a.kind]));
   const main = doc.clips.filter((c) => kinds.get(c.assetId) !== "audio" && (c.track ?? 0) === 0).sort(byStart);
@@ -231,9 +231,14 @@ export function trimItem(base: EditDocument, id: string, edge: "in" | "out", del
   const lane = items.filter((i) => i.kind === item.kind && i.track === item.track && i.id !== id);
   const ripple = magnetic && isMain(item);
   let d = delta;
+  if (ripple) {
+    const room = Math.max(0, MAX - item.duration - lane.reduce((sum, i) => sum + i.duration, 0));
+    d = edge === "in" ? Math.max(-room, d) : Math.min(room, d);
+  }
   if (!ripple && edge === "in") d = Math.max(d, Math.max(0, ...lane.filter((o) => endOf(o) <= item.start + EPS).map(endOf)) - item.start);
   if (!ripple && edge === "out") d = Math.min(d, Math.min(MAX, ...lane.filter((o) => o.start >= endOf(item) - EPS).map((o) => o.start)) - endOf(item));
   const patch = retimeItem(item, d, edge, ripple);
+  if (Math.abs(patch.duration - item.duration) < 0.0005) return base;
   const next = apply(doc, new Map([[id, { start: round3(patch.start), duration: round3(patch.duration), ...(patch.in !== undefined && { in: round3(patch.in) }) }]]));
   return ripple ? packMain(next, [...lane, item].sort(byStart).map((i) => i.id)) : next;
 }

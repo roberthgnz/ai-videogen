@@ -36,7 +36,7 @@ type Mode = "move" | "in" | "out";
 type Row = TimelineLane & { fresh?: boolean };
 type Target = { kind: TimelineKind; track: number };
 /** Where a dragged library file would go: the clip starts at `time` and lasts `duration` (0 when unknown); `at` is the pointer time. */
-type Drop = Target & { time: number; at: number; duration: number };
+type Drop = Target & { time: number; at: number; duration: number; showNewTrack: boolean };
 interface Live {
   doc: EditDocument; rows: Row[]; id: string; mode: Mode; guide: number | null; target: Target | null;
   /** Where the moved clip is drawn (it follows the pointer); `doc` says where it will land. */
@@ -108,7 +108,7 @@ interface Props {
   playing?: boolean;
   /** Main video track packs its clips back to back (and closes gaps). */
   magnetic: boolean; onMagnetic: (on: boolean) => void;
-  onSelect: (id: string) => void; onSeek: (time: number) => void;
+  onSelect: (id: string) => void; onSeek: (time: number, limit?: number) => void;
   /** A drag or a keyboard edit starts (stop playback). */
   onBegin: () => void;
   /** What the montage would be if the drag ended now, for the canvas; null when it ends. */
@@ -138,12 +138,11 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
   const drag = useRef<Drag | null>(null);
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Window listeners of a drag outlive the render that started it: they reach the parent through here.
-  const latest = useRef({ onBegin, onPreview, onCommit, onSeek });
-  useLayoutEffect(() => { latest.current = { onBegin, onPreview, onCommit, onSeek }; });
+  const latest = useRef({ onBegin, onPreview, onCommit, onSeek, doc, disabled });
+  useLayoutEffect(() => { latest.current = { onBegin, onPreview, onCommit, onSeek, doc, disabled }; });
 
   const lanes = useMemo(() => timelineLanes(doc), [doc]);
-  // A drag keeps its own rows; a library file over the timeline is offered a new track of its kind.
-  const liveRows = live?.rows, dropKind = drop?.kind;
+  const liveRows = live?.rows, dropKind = drop?.showNewTrack ? drop.kind : null;
   const rows = useMemo<Row[]>(() => liveRows ?? (dropKind ? withFresh(lanes, dropKind) : lanes), [liveRows, dropKind, lanes]);
   const items = useMemo(() => {
     const shown = live ? live.doc : doc;
@@ -187,13 +186,11 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
     const width = el.clientWidth;
     if (width <= 0) return;
     if (playing) {
-      if (playhead > left + width - 20) {
-        el.scrollLeft = playhead - 40;
-      } else if (playhead < left) {
-        el.scrollLeft = Math.max(0, playhead - 40);
+      if (playhead > left + width - 20 || playhead < left + LABEL) {
+        el.scrollLeft = Math.max(0, playhead - LABEL - 20);
       }
     } else {
-      if (playhead < left || playhead > left + width - 40) {
+      if (playhead < left + LABEL || playhead > left + width - 20) {
         el.scrollTo({ left: Math.max(0, playhead - width / 2), behavior: "smooth" });
       }
     }
@@ -264,7 +261,7 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
       // The playhead rides the edge being trimmed, so the canvas shows the frame the cut lands on.
       const drawn = shown ?? result;
       const trimmed = drawn.clips.find((c) => c.id === d.id) ?? drawn.overlays.find((o) => o.id === d.id);
-      if (trimmed) latest.current.onSeek(d.mode === "in" ? trimmed.start : Math.max(trimmed.start, trimmed.start + trimmed.duration - 1 / 30));
+      if (trimmed) latest.current.onSeek(d.mode === "in" ? trimmed.start : Math.max(trimmed.start, trimmed.start + trimmed.duration - 1 / 30), editDuration(drawn));
     }
     d.result = result;
     // What is drawn (and played on the canvas) while the drag lasts; `result` is what it leaves.
@@ -296,9 +293,10 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
     e.preventDefault(); e.stopPropagation();
     e.currentTarget.focus({ preventScroll: true });
     onSelect(item.id);
-    // A click brings the playhead to a clip it is not over; a drag leaves it alone, so a clip can be dragged onto it.
-    const seek = mode === "move" && (time < item.start || time >= item.start + item.duration) ? item.start : null;
     const grab = (e.clientX - grid.current!.getBoundingClientRect().left) / scale;
+    // A click parks on the frame clicked. Wait for release so a drag can still snap to the old playhead.
+    const lastFrame = Math.max(item.start, item.start + item.duration - 1 / 30);
+    const seek = mode === "in" ? item.start : mode === "out" ? lastFrame : Math.min(lastFrame, Math.max(item.start, frameTime(grab)));
     const row = layoutOf(lanes).map.get(laneKey(item.kind, item.track));
     const base = withTracks(doc);
     const onMain = (i: TimelineItem) => i.kind === "video" && i.track === 0;
@@ -321,10 +319,17 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
       d.x = ev.clientX; d.y = ev.clientY; d.alt = ev.altKey; d.push = ev.ctrlKey || ev.metaKey;
       if (!d.frame) d.frame = requestAnimationFrame(() => tick(d));
     };
-    const up = (ev: PointerEvent) => { if (ev.pointerId === pointerId) d.finish(true); };
+    const up = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      d.x = ev.clientX; d.y = ev.clientY; d.alt = ev.altKey; d.push = ev.ctrlKey || ev.metaKey;
+      d.finish(true);
+    };
     const cancel = (ev: PointerEvent) => { if (ev.pointerId === pointerId) d.finish(false); };
     const key = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") { if (ev.type === "keydown") { ev.preventDefault(); ev.stopPropagation(); d.finish(false); } return; }
+      if (ev.type === "keydown" && !["Alt", "Control", "Meta", "Shift"].includes(ev.key)) {
+        ev.preventDefault(); ev.stopPropagation(); return;
+      }
       // Alt (no snapping) and Ctrl / ⌘ (push what follows) count from the moment they are pressed or let go.
       if (ev.key !== "Alt" && ev.key !== "Control" && ev.key !== "Meta") return;
       d.alt = ev.altKey; d.push = ev.ctrlKey || ev.metaKey;
@@ -341,6 +346,8 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
     window.addEventListener("blur", blur);
     d.finish = (commit) => {
       if (drag.current !== d) return;
+      const current = latest.current.doc;
+      if (latest.current.disabled || (current !== doc && JSON.stringify(withTracks({ ...current, revision: doc.revision })) !== JSON.stringify(d.base))) commit = false;
       // The last position may still be waiting for its frame.
       if (commit) step(d);
       window.removeEventListener("pointermove", move);
@@ -362,16 +369,16 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
           settle.current = setTimeout(() => setSettling(null), SETTLE_MS);
         }
         // A trim takes the playhead along with its edge: called off, the playhead goes back as well.
-        else if (!commit) latest.current.onSeek(time);
-        else if (d.park !== null) latest.current.onSeek(d.park);
-      } else if (commit && seek !== null) latest.current.onSeek(seek);
+        else if (!commit) latest.current.onSeek(time, editDuration(current));
+        else if (d.park !== null && next) latest.current.onSeek(d.park, editDuration(next));
+      } else if (commit) latest.current.onSeek(seek);
       setLive(null);
     };
     drag.current = d;
   }
 
   function keyboard(e: React.KeyboardEvent, item: TimelineItem, mode: Mode) {
-    if (disabled || drag.current) return;
+    if (disabled || drag.current || e.metaKey || e.ctrlKey || e.altKey) return;
     const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
     const vertical = mode === "move" && (e.key === "ArrowUp" || e.key === "ArrowDown");
     if (!horizontal && !vertical) return;
@@ -393,12 +400,21 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
       const lane = lanes.find((l) => l.kind === "video" && l.track === 0)?.items ?? [];
       const other = lane[lane.findIndex((i) => i.id === item.id) + sign];
       if (!other) return;
-      next = moveItem(base, item.id, { start: item.start, track: 0, at: sign < 0 ? other.start : other.start + other.duration }, true);
+      next = moveItem(base, item.id, { start: item.start, track: 0, at: sign < 0 ? other.start : other.start + other.duration - item.duration }, true);
     } else {
       next = moveItem(base, item.id, { start: item.start + sign * frames, track: item.track, at: item.start }, magnetic);
     }
+    next = withTracks(next);
+    if (JSON.stringify(next) === JSON.stringify(base)) return;
     onBegin();
-    onCommit(withTracks(next), `key:${item.id}:${mode}`);
+    onSelect(item.id);
+    onCommit(next, `key:${item.id}:${mode}`);
+    const changed = next.clips.find((i) => i.id === item.id) ?? next.overlays.find((i) => i.id === item.id);
+    if (changed) {
+      const cursor = mode === "out" ? changed.start + changed.duration - 1 / 30 :
+        mode === "move" ? changed.start + Math.max(0, Math.min(time - item.start, item.duration - 1 / 30)) : changed.start;
+      onSeek(cursor, editDuration(next));
+    }
   }
 
   function dragOver(e: React.DragEvent) {
@@ -408,8 +424,10 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
     // An empty timeline takes the file as its first clip, wherever it is dropped.
     if (!lanes.length || !tracks.current) return;
     const kind: TimelineKind = e.dataTransfer.types.includes(assetKindType("audio")) ? "audio" : "video";
-    // A new track of its kind is on offer for as long as the file is over the timeline.
-    const hit = hitTrack(kind, e.clientY - tracks.current.getBoundingClientRect().top, withFresh(lanes, kind), drop?.kind === kind ? drop.track : null, false);
+    // Adding a row above video on entry would steal drops meant for the top existing track.
+    const current = drop?.kind === kind ? drop : null;
+    const hit = hitTrack(kind, e.clientY - tracks.current.getBoundingClientRect().top, rows, current?.track ?? null, true);
+    const showNewTrack = hit.open || !!current?.showNewTrack;
     const at = Math.max(0, (e.clientX - grid.current!.getBoundingClientRect().left) / scale);
     const seconds = assetSeconds(e.dataTransfer.types);
     let place: number, duration = 0;
@@ -421,10 +439,12 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
       // It never lands on another clip: it takes the free place nearest to the pointer on that track.
       place = (duration ? freeStart(lanes.find((l) => l.kind === kind && l.track === hit.track)?.items ?? [], wanted, duration) : null) ?? wanted;
     }
-    setDrop((was) => was && was.kind === kind && was.track === hit.track && was.time === place && was.at === at && was.duration === duration ? was : { kind, track: hit.track, time: place, at, duration });
+    setDrop((was) => was && was.kind === kind && was.track === hit.track && was.time === place && was.at === at && was.duration === duration && was.showNewTrack === showNewTrack ? was : { kind, track: hit.track, time: place, at, duration, showNewTrack });
   }
   function dropAsset(e: React.DragEvent) {
+    if (!e.dataTransfer.types.includes(ASSET_TYPE)) return;
     e.preventDefault();
+    e.stopPropagation();
     const id = e.dataTransfer.getData(ASSET_TYPE);
     const to = drop;
     setDrop(null);
@@ -439,10 +459,11 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
   }
 
   const scrub = {
-    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => { if (e.button === 0) { scrubbing.current = true; e.currentTarget.setPointerCapture(e.pointerId); onSeek(pointerTime(e.clientX)); } },
+    onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => { if (e.button === 0 && !drag.current) { scrubbing.current = true; e.currentTarget.setPointerCapture(e.pointerId); onSeek(pointerTime(e.clientX)); } },
     onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) onSeek(pointerTime(e.clientX)); },
     onPointerUp: () => { scrubbing.current = false; },
     onPointerCancel: () => { scrubbing.current = false; },
+    onLostPointerCapture: () => { scrubbing.current = false; },
   };
   const laneName = (lane: Row) => {
     if (lane.fresh) return translate("New track of {0}", names[lane.kind].toLowerCase());
@@ -489,7 +510,7 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
               <div className={`pro-timeline-clip pro-clip-${item.kind}${selected === item.id ? " is-selected" : ""}${dragging ? " is-dragging" : settling === item.id ? " is-settling" : ""}`} style={{ left, width: w, top: b.top, height: b.height }}>
                 {picture && <div aria-hidden className="pro-clip-filmstrip" style={{ backgroundImage: `url("${thumbnailUrl(projectId, item.asset!)}")` }} />}
                 <button type="button" className="pro-clip-body" aria-label={translate("{0} · {1} to {2} seconds. Arrows: move; up and down: change track", item.label, item.start.toFixed(2), (item.start + item.duration).toFixed(2))} title={item.label}
-                  onClick={(e) => { if (e.detail === 0) onSelect(item.id); }} onKeyDown={(e) => keyboard(e, item, "move")} onPointerDown={(e) => begin(e, item, "move")}>
+                  disabled={disabled} onClick={(e) => { if (e.detail === 0) { onSelect(item.id); onSeek(item.start); } }} onKeyDown={(e) => keyboard(e, item, "move")} onPointerDown={(e) => begin(e, item, "move")}>
                   <span>{item.label}</span>{item.kind === "video" && item.asset?.hasAudio && <EditorIcon name="volume" />}
                 </button>
                 {moving && <span className="pro-clip-badge" aria-hidden>{onFresh ? translate("New track · ") : ""}{live?.push ? "Empuja · " : ""}{exactTime(item.start)}</span>}
@@ -500,7 +521,7 @@ export function StudioTimeline({ projectId, doc, time, selected, disabled, playi
             })}
             {dropBox && drop && <div aria-hidden className="pro-clip-slot" style={{ left: drop.time * scale, width: Math.max(8, drop.duration * scale), top: dropBox.top, height: dropBox.height }} />}
           </div>
-        </div> : <div className="pro-timeline-empty" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setDrop(null); const id = e.dataTransfer.getData(ASSET_TYPE); if (id) onAdd(id, 0, null); }}><EditorIcon name="media" /><span>{translate("Here begins your assembly")}</span><button type="button" onClick={onImport}>{translate("Import files")}</button></div>}
+        </div> : <div className="pro-timeline-empty"><EditorIcon name="media" /><span>{translate("Here begins your assembly")}</span><button type="button" disabled={disabled} onClick={onImport}>{translate("Import files")}</button></div>}
         {!!rows.length && <div className="pro-playhead" style={{ left: LABEL + time * scale }} aria-hidden><span>{shortTime(time)}</span></div>}
         {live?.guide != null && <div className="pro-snap-guide" style={{ left: LABEL + live.guide * scale }} aria-hidden />}
         {drop && !live && !dropBox && <div className="pro-drop-marker" style={{ left: LABEL + drop.time * scale }} />}

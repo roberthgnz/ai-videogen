@@ -12,6 +12,16 @@ import { captionAppearanceSchema, isNarrationName, newOverlay, VOICEOVER_PREFIX,
 
 /** Files made by the voice-over are named like this, so a new take can replace the previous one. */
 export { VOICEOVER_PREFIX };
+/** What a voice-over file says and with which voice, kept on the file so another voice can say it later. */
+const CONTEXT_PREFIX = "Voiceover line · voice ";
+export const voiceoverContext = (voiceId: string, text: string) => `${CONTEXT_PREFIX}${voiceId}\n${text}`;
+export function readVoiceoverContext(context: string): { voiceId: string; text: string } | null {
+  if (!context.startsWith(CONTEXT_PREFIX)) return null;
+  const [voiceId, ...lines] = context.slice(CONTEXT_PREFIX.length).split("\n");
+  const text = lines.join("\n").trim();
+  return voiceId && text ? { voiceId, text } : null;
+}
+
 /** Track of the voice under the music (audio track 0). */
 const VOICE_TRACK = 1;
 /** Music level under a voice: present, never covering the words. */
@@ -83,9 +93,11 @@ export async function addVoiceover(projectId: string, voiceId: string, lines: Vo
   }));
 
   const musicAssets = new Set(doc.assets.filter((a) => a.kind === "audio" && !isNarrationName(a.name)).map((a) => a.id));
+  const said = new Map(imported.map((t) => [t.assetId, voiceoverContext(voiceId, t.line.text)]));
   const next: EditDocument = {
     ...doc,
     enabled: true,
+    assets: doc.assets.map((a) => said.has(a.id) ? { ...a, context: said.get(a.id)! } : a),
     clips: [...doc.clips.filter((c) => !voiceAssets.has(c.assetId)).map((c) => musicAssets.has(c.assetId) ? { ...c, volume: Math.min(c.volume, MUSIC_UNDER_VOICE) } : c), ...voiceClips],
     overlays: captions.length ? [...doc.overlays.filter((o) => o.kind !== "caption" || !overlapsOld(o)), ...captions] : doc.overlays.filter((o) => o.kind !== "caption" || !overlapsOld(o)),
   };

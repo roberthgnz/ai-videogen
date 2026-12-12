@@ -52,9 +52,10 @@ const BED_LUFS = -18;
 
 /**
  * The track cut (or looped) to the video's length and levelled, cached by
- * source file and duration. Returns the prepared file.
+ * source file and duration. Returns the prepared file. `fadeOutSec` ends it
+ * softly instead of cutting it mid-phrase.
  */
-export async function prepareMusic(fileName: string, durationSec: number, signal?: AbortSignal): Promise<string> {
+export async function prepareMusic(fileName: string, durationSec: number, signal?: AbortSignal, options: { fadeOutSec?: number } = {}): Promise<string> {
   const source = path.join(storagePaths.music(), path.basename(fileName));
   let stat: fs.Stats;
   try {
@@ -63,7 +64,8 @@ export async function prepareMusic(fileName: string, durationSec: number, signal
     throw new PipelineError("composition", translate("The music \"{0}\" is not found in storage/music.", fileName));
   }
   const seconds = Math.ceil(durationSec * 10) / 10;
-  const key = createHash("sha1").update(`${fileName}|${stat.size}|${stat.mtimeMs}|${seconds}|${BED_LUFS}`).digest("hex").slice(0, 16);
+  const fade = options.fadeOutSec ? Math.min(options.fadeOutSec, seconds / 3) : 0;
+  const key = createHash("sha1").update(`${fileName}|${stat.size}|${stat.mtimeMs}|${seconds}|${BED_LUFS}${fade ? `|fade${fade}` : ""}`).digest("hex").slice(0, 16);
   const outFile = path.join(storagePaths.musicCache(), `${key}.mp3`);
   if (fs.existsSync(outFile)) return outFile;
 
@@ -77,7 +79,7 @@ export async function prepareMusic(fileName: string, durationSec: number, signal
         "-stream_loop", "-1", "-i", source,
         "-t", String(seconds),
         "-vn",
-        "-af", `loudnorm=I=${BED_LUFS}:TP=-2:LRA=11,aresample=44100`,
+        "-af", `loudnorm=I=${BED_LUFS}:TP=-2:LRA=11,aresample=44100${fade ? `,afade=t=out:st=${Math.max(0, seconds - fade).toFixed(2)}:d=${fade.toFixed(2)}` : ""}`,
         "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k",
         partial,
       ],

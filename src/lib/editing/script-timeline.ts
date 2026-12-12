@@ -38,7 +38,7 @@ const SFX_TRACK = 2;
 
 /** Ids of the files this step puts in the library. The same source always gets the same id, so building again reuses them. */
 const GENERATED = "guion-";
-const generatedId = (kind: string, key: string) => `${GENERATED}${kind}-${createHash("sha1").update(key).digest("hex").slice(0, 16)}`;
+export const generatedId = (kind: string, key: string) => `${GENERATED}${kind}-${createHash("sha1").update(key).digest("hex").slice(0, 16)}`;
 
 /** Whether the montage holds a script laid out by this step (so the script's settings only reach it by building again). */
 export const hasScriptTimeline = (doc: Pick<EditDocument, "clips">) => doc.clips.some((c) => c.assetId.startsWith(GENERATED));
@@ -195,6 +195,21 @@ export function layoutScriptTimeline(input: TimelineInput): { clips: EditClip[];
   return { clips: [...picture, ...audio], overlays: [...texts, ...captions], duration };
 }
 
+/** Id of the library file with a scene's voice: the same audio is always the same file. */
+export const sceneVoiceId = (audioHash: string) => generatedId("voz", audioHash);
+
+function sceneVoiceSource(scene: { audioHash: string | null; audioPath: string | null; narration: string }, index: number): Source {
+  return { id: sceneVoiceId(scene.audioHash!), name: `${VOICEOVER_PREFIX}${index + 1}${path.extname(scene.audioPath!) || ".mp3"}`, kind: "audio", file: resolveInStorage(scene.audioPath!), context: translate("Voice of the {0} scene of the script: \"{1}\"", index + 1, scene.narration.trim()) };
+}
+
+/** Puts the current voice of a scene (its audio must be ready) in the project's library, as a build would. */
+export const registerSceneVoice = (projectId: string, scene: { audioHash: string | null; audioPath: string | null; narration: string }, index: number) =>
+  register(projectId, sceneVoiceSource(scene, index));
+
+/** Puts a generated file in the project's library under a stable id (copied once, measured, listed as generated). */
+export const registerGeneratedFile = (projectId: string, file: { id: string; name: string; kind: "audio" | "video" | "image"; file: string; context: string }) =>
+  register(projectId, file);
+
 interface Source {
   id: string;
   name: string;
@@ -292,8 +307,8 @@ export async function buildScriptTimeline(projectId: string, options: { tts?: Ca
   const totalWords = wordCounts.reduce((sum, n) => sum + n, 0);
   const imageTime = Math.max(p.scenes.length * 0.1, p.targetDurationSec - p.scenes.length * (theme.timing.sceneLead + theme.timing.sceneTail));
   const scenes: TimelineScene[] = p.scenes.map((scene, i) => {
-    const voice = direction.voiceover ? generatedId("voz", scene.audioHash!) : "";
-    if (voice && !sources.has(voice)) sources.set(voice, { id: voice, name: `${VOICEOVER_PREFIX}${i + 1}${path.extname(scene.audioPath!) || ".mp3"}`, kind: "audio", file: resolveInStorage(scene.audioPath!), context: translate("Voice of the {0} scene of the script: \"{1}\"", i + 1, scene.narration.trim()) });
+    const voice = direction.voiceover ? sceneVoiceId(scene.audioHash!) : "";
+    if (voice && !sources.has(voice)) sources.set(voice, sceneVoiceSource(scene, i));
     const shots = (withStock ? readyShots(scene, format) : []).map((candidate) => {
       const id = generatedId("plano", `${candidateKey(candidate)}|${format}`);
       const query = scene.shots?.find((s) => s.selected && candidateKey(s.selected) === candidateKey(candidate))?.query.trim() ?? "";

@@ -14,7 +14,7 @@ import {
   type Project,
   type Video,
 } from "./db/schema";
-import { CAPTION_STYLES, TRANSITIONS, VIDEO_FORMATS, type AgentActionLog, type AgentSuggestion, type SceneShot, type StepStatus, type WordTiming } from "./domain";
+import { CAPTION_STYLES, MAX_PROJECT_TITLE_CHARS, TRANSITIONS, VIDEO_FORMATS, type AgentActionLog, type AgentSuggestion, type SceneShot, type StepStatus, type WordTiming } from "./domain";
 import { PRESET_IDS } from "@/presets";
 import { referenceSchema, type EditDocument } from "./editing/schema";
 import { env } from "./env";
@@ -127,10 +127,10 @@ export function createProject(values: Partial<NewProject> = {}): Project {
     .get();
 }
 
-export const MAX_TITLE_CHARS = 120;
+export { MAX_PROJECT_TITLE_CHARS as MAX_TITLE_CHARS } from "./domain";
 
 export function renameProject(id: string, title: string): void {
-  getDb().update(projects).set({ title: title.trim().slice(0, MAX_TITLE_CHARS) }).where(eq(projects.id, id)).run();
+  getDb().update(projects).set({ title: title.trim().slice(0, MAX_PROJECT_TITLE_CHARS) }).where(eq(projects.id, id)).run();
 }
 
 export function deleteProject(id: string): void {

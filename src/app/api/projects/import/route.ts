@@ -1,6 +1,7 @@
 import { t as translate } from "@/lib/i18n";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { revalidatePath } from "next/cache";
 import { importMedia } from "@/lib/editing/media";
 import { readMediaUpload } from "@/lib/editing/upload";
 import { emptyEditDocument } from "@/lib/editing/schema";
@@ -21,6 +22,7 @@ export async function POST(request: Request) {
     const asset = edit.assets[0];
     const format = asset.width > asset.height ? "horizontal" : "vertical";
     saveEditDocument(project.id, edit, false, { title, format });
+    revalidatePath("/");
     return Response.json({ id: project.id });
   } catch (e) {
     if (projectId) {

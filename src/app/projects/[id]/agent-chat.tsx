@@ -31,6 +31,7 @@ interface Props {
   prompt: string;
   onPrompt: (value: string) => void;
   onSend: () => void;
+  runWithChanges: (action: () => Promise<void>) => Promise<void>;
   onUndo: (messageId: string, edited: boolean) => void;
   /** Opens the script tools, on its scenes or on «Voz y estilo». */
   onOpenScript: (tab: "scenes" | "settings") => void;
@@ -149,11 +150,11 @@ export function AgentChat(p: Props) {
   function retry() {
     if (!failedRequest) return;
     setClickError(null);
-    start(async () => {
+    start(() => p.runWithChanges(async () => {
       const result = await sendAgentMessageAction(p.project.id, failedRequest, p.hasMontage ? translate("Editable timeline") : translate("Script and generation"))
         .catch(failed(translate("It couldn't be sent.")));
       if (!result.ok) setClickError(result.error);
-    });
+    }));
   }
 
   // Follow the conversation: new messages, the agent's live steps and the guide land in view. Never against
@@ -189,8 +190,10 @@ export function AgentChat(p: Props) {
     setClickError(null);
     setRunningLabel(s.label);
     start(async () => {
-      const result = await runSuggestionAction(p.project.id, s).catch(failed(translate("It couldn't be executed.")));
-      if (!result.ok) setClickError(result.error);
+      await p.runWithChanges(async () => {
+        const result = await runSuggestionAction(p.project.id, s).catch(failed(translate("It couldn't be executed.")));
+        if (!result.ok) setClickError(result.error);
+      });
       setRunningLabel(null);
     });
   }

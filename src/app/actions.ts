@@ -2,7 +2,7 @@
 
 import { t as translate } from "@/lib/i18n";
 import fs from "node:fs/promises";
-import { refresh } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isAgentBusy, startAgentTurn } from "@/lib/agent/run";
 import { VIDEO_FORMATS, type VideoFormat } from "@/lib/domain";
@@ -11,7 +11,7 @@ import { createProject, deleteProject, getProject, MAX_TITLE_CHARS, MAX_TOPIC_CH
 import { storagePaths } from "@/lib/storage";
 import { z } from "zod";
 import { attachItemSchema, attachReferences, listReusableReferences, type ReusableReference } from "@/lib/editing/reference-library";
-import { DEFAULT_PRESET, PRESET_IDS, STYLE_PRESETS, type PresetId } from "@/presets";
+import { PRESET_IDS, STYLE_PRESETS, type PresetId } from "@/presets";
 import { emptyEditDocument } from "@/lib/editing/schema";
 import { getAppSettings } from "@/lib/app-settings";
 import { getGlobalAsset, importGlobalAssetToProject, listGlobalAssets, releaseProjectAssets, syncExistingAssetsToGlobal } from "@/lib/global-assets";
@@ -43,9 +43,11 @@ export async function createProjectAction(_prev: CreateProjectState, formData: F
   }
   const workspace = formData.get("workspace");
   if (workspace === "blank" || workspace === "import") {
-    const format = formData.get("format") === "horizontal" ? "horizontal" : "vertical";
     const { defaults } = getAppSettings();
+    const choice = formData.get("format");
+    const format = choice === "horizontal" || choice === "vertical" ? choice : defaults.format;
     const project = createProject({ title: workspace === "import" ? translate("Edit video") : translate("New edit"), topic, format, preset: defaults.preset, targetDurationSec: defaults.targetDurationSec, tone: defaults.tone, sfx: defaults.sfx, edit: { ...emptyEditDocument(), enabled: true }, music: "none" });
+    revalidatePath("/");
     redirect(`/projects/${project.id}`);
   }
   if (!topic) return { error: translate("Describe the video you want to create."), topic: "" };
@@ -53,15 +55,16 @@ export async function createProjectAction(_prev: CreateProjectState, formData: F
 
   // If the agent cannot start (e.g. a missing key), the studio still opens: the error shows in its conversation.
   startAgentTurn(project.id, topic, { origin: HOME_ORIGIN });
+  revalidatePath("/");
   redirect(`/projects/${project.id}`);
 }
 
 /** A project for a video the agent writes from a topic, in the chosen style and format. */
 function newVideoProject(topic: string, presetRaw: unknown, formatRaw: unknown) {
-  const preset: PresetId = PRESET_IDS.includes(presetRaw as PresetId) ? (presetRaw as PresetId) : DEFAULT_PRESET;
-  const format: VideoFormat = VIDEO_FORMATS.includes(formatRaw as VideoFormat) ? (formatRaw as VideoFormat) : "vertical";
-  const style = STYLE_PRESETS[preset];
   const { defaults } = getAppSettings();
+  const preset: PresetId = PRESET_IDS.includes(presetRaw as PresetId) ? (presetRaw as PresetId) : defaults.preset;
+  const format: VideoFormat = VIDEO_FORMATS.includes(formatRaw as VideoFormat) ? (formatRaw as VideoFormat) : defaults.format;
+  const style = STYLE_PRESETS[preset];
   return createProject({ topic, preset, format, captionStyle: style.captionStyle, transition: style.transition, targetDurationSec: defaults.targetDurationSec, tone: defaults.tone, music: defaults.music, sfx: defaults.sfx });
 }
 
@@ -74,7 +77,9 @@ export async function createVideoProjectAction(input: { topic: string; preset: s
   const topic = typeof input?.topic === "string" ? input.topic.trim() : "";
   if (!topic) return { ok: false, error: translate("Describe the video you want to create.") };
   if (topic.length > MAX_TOPIC_CHARS) return { ok: false, error: translate("The text cannot go from {0} characters.", MAX_TOPIC_CHARS) };
-  return { ok: true, id: newVideoProject(topic, input.preset, input.format).id };
+  const { id } = newVideoProject(topic, input.preset, input.format);
+  revalidatePath("/");
+  return { ok: true, id };
 }
 
 /** References saved in any project, to reuse from the home composer. */
@@ -133,6 +138,7 @@ export async function importLibraryAssetAction(projectId: string | null, assetId
     // Prepare what the assistant reads about the footage, as an upload does.
     const placed = edit.assets.find((a) => a.path === asset.path);
     if (placed) { warmOverview(id, placed); warmFootage(id, placed); }
+    if (!projectId) revalidatePath("/");
     return { ok: true, id };
   } catch (e) {
     if (!projectId) {

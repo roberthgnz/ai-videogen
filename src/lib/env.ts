@@ -26,6 +26,9 @@ const schema = z.object({
   ELEVENLABS_API_KEY: optional,
   ELEVENLABS_MODEL_ID: withDefault("eleven_multilingual_v2"),
 
+  /** Background music made with Google Lyria (Gemini API). Unset: music comes from the library only. */
+  GEMINI_API_KEY: optional,
+
   /** Stock video and images for b-roll (https://pixabay.com/api/docs/). Unset: scenes keep the animated background. */
   PIXABAY_API_KEY: optional,
 
@@ -47,7 +50,7 @@ export function ttsProviderId(): TtsProviderId {
   return e.TTS_PROVIDER ?? (e.FISH_AUDIO_API_KEY ? "fishaudio" : "elevenlabs");
 }
 
-type SecretKey = "ANTHROPIC_API_KEY" | "ELEVENLABS_API_KEY" | "FISH_AUDIO_API_KEY" | "PIXABAY_API_KEY";
+type SecretKey = "ANTHROPIC_API_KEY" | "ELEVENLABS_API_KEY" | "FISH_AUDIO_API_KEY" | "GEMINI_API_KEY" | "PIXABAY_API_KEY";
 
 /** Returns a secret or throws an error meant to be shown in the UI. */
 export function requireSecret(key: SecretKey): string {

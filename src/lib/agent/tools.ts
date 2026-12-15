@@ -1104,6 +1104,21 @@ export function toolByName(name: string): AgentTool | undefined {
   return AGENT_TOOLS.find((t) => t.name === name);
 }
 
+export interface ToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/** The studio's tools as JSON Schema (what an MCP client, Codex or the CLI expects). */
+export function toolSpecs(tools: AgentTool[]): ToolSpec[] {
+  return tools.map((t) => {
+    const inputSchema = z.toJSONSchema(t.schema, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
+    delete inputSchema.$schema;
+    return { name: t.name, description: t.description, inputSchema: { type: "object", ...inputSchema } };
+  });
+}
+
 export type RunResult = { ok: true; message: string; label: string } | { ok: false; error: string; label: string };
 
 /** Runs one tool directly (an action button): validates the input like the model's call would be. */

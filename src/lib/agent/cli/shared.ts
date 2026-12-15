@@ -1,6 +1,5 @@
 import { t as translate, languageName } from "@/lib/i18n";
 import path from "node:path";
-import { z } from "zod";
 import type Anthropic from "@anthropic-ai/sdk";
 import { AGENT_PROVIDER_INFO, type CliProviderId } from "@/lib/app-settings-shared";
 import { hyperframesCommand } from "@/lib/runtime";
@@ -40,20 +39,7 @@ export interface ToolResult {
   images?: string[];
 }
 
-export interface ToolSpec {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
-
-/** The studio's tools as JSON Schema (what an MCP client or Codex expects). */
-export function toolSpecs(tools: AgentTool[]): ToolSpec[] {
-  return tools.map((t) => {
-    const inputSchema = z.toJSONSchema(t.schema, { io: "input", unrepresentable: "any" }) as Record<string, unknown>;
-    delete inputSchema.$schema;
-    return { name: t.name, description: t.description, inputSchema: { type: "object", ...inputSchema } };
-  });
-}
+export { toolSpecs, type ToolSpec } from "../tools";
 
 /**
  * Validates raw arguments like the Anthropic tool runner does and runs the tool; a bad call comes back as an

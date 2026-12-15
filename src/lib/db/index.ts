@@ -17,6 +17,7 @@ const globalForDb = globalThis as unknown as {
   __videogenDb?: Db;
   __videogenSchema?: typeof schema;
   __videogenJournal?: number;
+  __videogenDbFile?: string;
 };
 
 const migrationsFolder = () => appResource("drizzle");
@@ -46,11 +47,16 @@ function open(existing?: Database.Database): Db {
 
 export function getDb(): Db {
   const journal = process.env.NODE_ENV === "production" ? 0 : journalStamp();
-  if (!globalForDb.__videogenDb || globalForDb.__videogenSchema !== schema || globalForDb.__videogenJournal !== journal) {
+  // A library can point the engine at another storage folder: the connection follows it.
+  const file = storagePaths.db();
+  if (!globalForDb.__videogenDb || globalForDb.__videogenSchema !== schema || globalForDb.__videogenJournal !== journal || globalForDb.__videogenDbFile !== file) {
     const existing = globalForDb.__videogenDb?.$client;
-    globalForDb.__videogenDb = open(existing?.open ? existing : undefined);
+    const sameFile = globalForDb.__videogenDbFile === undefined || globalForDb.__videogenDbFile === file;
+    if (existing?.open && !sameFile) existing.close();
+    globalForDb.__videogenDb = open(existing?.open && sameFile ? existing : undefined);
     globalForDb.__videogenSchema = schema;
     globalForDb.__videogenJournal = journal;
+    globalForDb.__videogenDbFile = file;
   }
   return globalForDb.__videogenDb;
 }

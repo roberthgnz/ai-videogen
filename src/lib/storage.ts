@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { env } from "./env";
+import { runtimeConfig } from "./runtime-config";
 
 /**
  * Everything the app writes (SQLite DB, TTS cache, HyperFrames builds, MP4s)
@@ -8,6 +9,8 @@ import { env } from "./env";
  * with forward slashes, so the folder can be moved.
  */
 export function storageRoot(): string {
+  const configured = runtimeConfig().storageDir;
+  if (configured) return configured;
   if (process.env.VIDEOGEN_DESKTOP === "1") {
     const root = env().STORAGE_DIR;
     if (!path.isAbsolute(root)) throw new Error("STORAGE_DIR debe ser una ruta absoluta en escritorio.");

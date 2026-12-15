@@ -135,11 +135,16 @@ The built-in templates are `intro`, `text`, `bullets`, and `outro`. The template
 3. Create `scene.html` with HTML, CSS, and a GSAP timeline inside `<template>`. Use `#root`, `{{prefix}}` for unique element IDs, and `window.__timelines["{{id}}"]` for the timeline. `{{value}}` escapes text and `{{{value}}}` inserts raw HTML or JSON. Keep the template usable when its on-screen text is empty.
 4. Return the scene values in `src/templates/<id>/compose.ts` and register it in `src/templates/compose-registry.ts`. The editor shows the new fields and the script generator includes the template.
 
+## Command line editor
+
+Run `npm run cli -- --help` from the checkout or use `npm link` to install the local `videogen` command. The CLI works directly with the studio's storage without a running Next.js server. It includes timeline commands, the assistant, the studio tool registry, and MP4 export. See the [CLI guide and PowerShell examples](docs/cli.md).
+
 ## Scripts
 
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Local development server |
+| `npm run cli -- <command>` | Edit projects from the terminal |
 | `npm run build` / `npm start` | Production build and local server |
 | `npm run typecheck` / `npm run lint` | TypeScript and ESLint |
 | `npm run db:generate` / `npm run db:migrate` | Generate or apply database migrations |

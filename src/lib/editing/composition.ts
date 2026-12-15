@@ -1,6 +1,5 @@
 import { getLocale } from "@/lib/i18n";
 import path from "node:path";
-import type { CSSProperties } from "react";
 import { FORMAT_SIZE, type VideoFormat } from "@/lib/domain";
 import { resolveInStorage } from "@/lib/storage";
 import type { CompositionPlan } from "@/lib/pipeline/composition";
@@ -12,7 +11,7 @@ import { emphasisHtml } from "./emphasis";
 import { layeredClips } from "./timeline";
 import { appResource } from "../runtime";
 
-function css(style: CSSProperties) {
+function css(style: Readonly<Record<string, string | number>>) {
   return Object.entries(style).map(([key, value]) => `${key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}:${value}`).join(";");
 }
 

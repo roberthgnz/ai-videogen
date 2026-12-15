@@ -4,6 +4,9 @@
   "description": "Local video editor with a timeline, subtitles, and HyperFrames MP4 export.",
   "license": "Apache-2.0",
   "private": true,
+  "bin": {
+    "videogen": "scripts/cli.cjs"
+  },
   "imports": {
     "#videogen-locale": {
       "browser": "./src/lib/i18n/browser.ts",
@@ -21,6 +24,7 @@
     "url": "https://github.com/roberthgnz/ai-videogen/issues"
   },
   "scripts": {
+    "cli": "node scripts/cli.cjs",
     "desktop:prepare": "node scripts/desktop/prepare.mjs",
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
@@ -64,6 +68,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "adm-zip": "^0.6.1",
+    "commander": "^14.0.3",
     "drizzle-kit": "^0.31.11",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
